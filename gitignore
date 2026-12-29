@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Runtime data and generated reports
+Veri/
+Taramalar/
+Loglar/
+Sonuçlar.html
+*_tarama.html
+*_tarama1.html
+*_tarama2.html
+tarama_raporu.html
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
