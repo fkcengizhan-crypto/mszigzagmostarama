@@ -4,15 +4,12 @@ __pycache__/
 .venv/
 venv/
 
-# Runtime data and generated reports
+# Runtime data and local logs
 Veri/
-Taramalar/
 Loglar/
-Sonuçlar.html
-*_tarama.html
-*_tarama1.html
-*_tarama2.html
-tarama_raporu.html
+
+# Not: Üretilen HTML raporları (Sonuçlar.html, *_tarama.html, Taramalar/)
+# repoya commit edilir.
 
 # OS / editor
 .DS_Store

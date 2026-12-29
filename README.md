@@ -2,7 +2,7 @@
 
 Borsa İstanbul hisselerini iki tarama profiliyle değerlendiren, sonuçları tek HTML raporunda birleştiren ve sinyal performansını `Sonuçlar.html` panelinde gösteren araç seti.
 
-Bu klasör GitHub deposunun kökü olacak şekilde hazırlanmıştır. Çalışma zamanında üretilen veri, log ve raporlar repoya gönderilmez.
+Bu klasör GitHub deposunun kökü olacak şekilde hazırlanmıştır. `Veri/` önbelleği ve `Loglar/` repoya eklenmez; üretilen HTML raporları (`Sonuçlar.html`, `*_tarama.html`, `Taramalar/`) iş akışı tarafından repoya commit edilir.
 
 ## Tarama profilleri
 
@@ -22,7 +22,7 @@ Varsayılan davranış: hem `1d` hem `1h` taranır. Sadece günlük tarama için
 | `TaramaZamanli.py` | BIST gün durumunu kontrol eder; açıksa sırasıyla `Tarama.py --no-open` ve `Sonuc.py --no-open` çalıştırır, `Loglar/` altına log yazar. |
 | `.github/workflows/tarama-sonuc.yml` | GitHub Actions iş akışı. `workflow_dispatch` ile tetiklenir; tarama ve sonuç adımlarını sırayla çalıştırır. |
 | `requirements.txt` | Python bağımlılıkları. |
-| `.gitignore` | `Veri/`, `Taramalar/`, `Loglar/` ve üretilen HTML dosyalarını dışarıda tutar. |
+| `.gitignore` | `Veri/` ve `Loglar/` dışarıda tutar; HTML raporları repoda izlenir. |
 
 ## Yerel test
 
@@ -51,19 +51,26 @@ python Sonuc.py --no-open
 ### İş akışı sırası
 
 1. Depo çekilir, Python 3.12 ve bağımlılıklar kurulur.
-2. `Veri/` ve `Taramalar/` önbelleği geri yüklenir.
+2. `Veri/` önbelleği geri yüklenir.
 3. `python TaramaZamanli.py` çalışır:
    - BIST kapalıysa 0 ile çıkar, tarama yapılmaz.
    - Açıksa önce `Tarama.py --no-open`, başarılıysa `Sonuc.py --no-open` çalışır.
    - `Tarama.py` başarısız olursa `Sonuc.py` çalıştırılmaz ve iş akışı başarısız olur.
 4. Güncel rapor `Taramalar/` arşivine kopyalanır.
-5. `Sonuçlar.html`, güncel `*_tarama.html` ve `Loglar/*.log` artifact olarak yüklenir.
-6. Özet, Actions çalıştırma özetine yazılır.
+5. `Sonuçlar.html`, kökteki güncel rapor ve `Taramalar/` arşivi repoya commit edilip `main` dalına push edilir.
+6. `Sonuçlar.html`, güncel `*_tarama.html` ve `Loglar/*.log` ayrıca artifact olarak yüklenir.
+7. Özet, Actions çalıştırma özetine yazılır.
+
+Rapor commit'i:
+- `Sonuçlar.html` her çalıştırmada aynı dosyanın üzerine yazılır; repoda tek dosya olarak kalır.
+- Her yeni tarama raporu kökte güncel `YYYYMMDD_HHMM_tarama.html` olarak durur; önceki kök rapor `Taramalar/` altına taşınır.
+- Raporlar repoda biriktikçe repo büyür; eski `Taramalar/` dosyaları silinip commit edilirse çalışma ağacı temizlenir, ancak Git geçmişindeki eski kayıtlar kalır. Gerçek küçültme için geçmişin yeniden yazılması veya yeni bir repo gerekir.
+- Commit ve push için workflow `contents: write` iznini kullanır. Depo ayarlarında Actions yazma izni kısıtlıysa **Settings → Actions → General → Workflow permissions** bölümünden **Read and write permissions** seçilmelidir.
 
 Artifact adı: `bist-sonuclar-<çalıştırma_no>`; saklama süresi 30 gündür.
 
 Notlar:
-- İlk çalıştırmada veri önbelleği olmadığı için tam geçmiş indirilir; sonraki çalıştırmalar `Veri/` ve `Taramalar/` önbelleğini kullanır.
+- İlk çalıştırmada veri önbelleği olmadığı için tam geçmiş indirilir; sonraki çalıştırmalar `Veri/` önbelleğini kullanır.
 - Public depolarda Actions ücretsizdir. Private depolarda aylık ücretsiz dakika sınırı vardır; Ubuntu runner 1x katsayıyla hesaplanır.
 - `TaramaZamanli.py` içindeki BIST tatil takvimi 2026–2027 yıllarını kapsar. Sonraki yıllar için `BIST_CLOSED` / `BIST_HALF_DAYS` listeleri güncellenmelidir.
 
@@ -127,5 +134,5 @@ Not: Ücretsiz Apps Script zaman tetikleyicileri dakika bazında garanti vermez;
 - İş akışı yalnızca `workflow_dispatch` ile tetiklenir; kendi başına cron ile çalışmaz.
 - `concurrency` grubu aynı anda ikinci taramanın başlamasını engeller.
 - `GITHUB_TOKEN` repoya eklenmez; yalnızca Apps Script kodundaki `AYARLAR` bloğunda tutulur.
-- Üretilen `Veri/`, `Taramalar/`, `Loglar/`, `Sonuçlar.html` ve rapor HTML'leri `.gitignore` kapsamındadır.
+- `Veri/` ve `Loglar/` `.gitignore` kapsamındadır; üretilen HTML raporları repoya commit edilir.
 - Yatırım tavsiyesi değildir; veriler yfinance üzerinden alınır.
