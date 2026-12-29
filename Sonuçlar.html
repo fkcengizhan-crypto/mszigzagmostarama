@@ -1,0 +1,421 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ZigZag + ZZBG + MOST — Sinyal Sonuç Paneli</title>
+<style>
+:root { --bg:#0f1216; --card:#171c23; --card2:#1c232c; --line:#26303b; --txt:#e6edf3; --muted:#8b98a5; --acc:#4ea1ff; --good:#3fb950; --warn:#d29922; --bad:#f85149; }
+* { box-sizing:border-box; }
+body { margin:0; background:var(--bg); color:var(--txt); font:14px/1.5 system-ui,Segoe UI,Roboto,sans-serif; }
+.wrap { max-width:1500px; margin:0 auto; padding:26px 20px 60px; }
+h1 { font-size:26px; margin:0 0 4px; }
+h2 { font-size:17px; margin:30px 0 8px; display:flex; align-items:center; gap:8px; }
+h3 { font-size:13.5px; margin:0 0 2px; font-weight:600; color:#dbe7f3; }
+.sub { color:var(--muted); font-size:13px; }
+.params { display:flex; flex-wrap:wrap; gap:8px; margin:14px 0 6px; }
+.pill { background:#1b2531; border:1px solid var(--line); border-radius:999px; padding:4px 11px; font-size:12px; color:#cfe0f5; }
+.pill b { color:var(--acc); }
+.pill.ok { border-color:rgba(63,185,80,.5); color:#b9ecc1; }
+.kpis { display:grid; grid-template-columns:repeat(auto-fit,minmax(152px,1fr)); gap:10px; margin:18px 0 6px; }
+.kpi { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:11px 13px; min-width:0; }
+.kpi b { display:block; font-size:21px; line-height:1.22; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.kpi span { display:block; color:var(--muted); font-size:11.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.kpi small { display:block; color:#6e7b8a; font-size:10.5px; margin-top:2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.kpi.good b { color:var(--good); }
+.kpi.bad b { color:var(--bad); }
+.kpi.warn b { color:var(--warn); }
+.kpi.acc b { color:var(--acc); }
+.note { background:var(--card); border:1px solid var(--line); border-left:3px solid var(--acc); border-radius:8px; padding:11px 14px; color:#c6d1dc; font-size:12.5px; margin:16px 0; }
+.note b { color:#e6edf3; }
+.charts { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; margin:14px 0 4px; }
+.chart-card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:13px 14px 10px; min-width:0; }
+.chart-card.wide { grid-column:span 2; }
+.ch-sub { color:var(--muted); font-size:11.5px; margin:0 0 6px; }
+.chart-svg { display:block; width:100%; height:auto; overflow:visible; }
+.chart-empty { color:var(--muted); font-size:12.5px; padding:26px 0; text-align:center; }
+.toolbar { display:flex; align-items:center; gap:9px; flex-wrap:wrap; margin:10px 0 10px; }
+.tftabs { display:flex; gap:6px; }
+.tftabs button { background:var(--card); border:1px solid var(--line); color:var(--txt); border-radius:8px; padding:6px 13px; cursor:pointer; font-size:12.5px; }
+.tftabs button.on { background:var(--acc); color:#07131f; border-color:var(--acc); font-weight:700; }
+.toolbar select, .toolbar input[type="search"], .toolbar input[type="date"] { background:var(--card); border:1px solid var(--line); color:var(--txt); border-radius:8px; padding:6px 9px; font-size:12.5px; }
+.toolbar input[type="search"] { min-width:150px; }
+.toolbar label { color:var(--muted); font-size:11.5px; display:flex; align-items:center; gap:5px; }
+.btn { background:#1b2c42; border:1px solid #2e4a6b; color:#cfe4ff; border-radius:8px; padding:6px 12px; cursor:pointer; font-size:12.5px; }
+.btn:hover { background:#243a57; }
+.count { color:var(--muted); font-size:12px; margin-left:auto; white-space:nowrap; }
+.tbl-wrap { overflow:auto; border:1px solid var(--line); border-radius:10px; background:var(--card); max-height:78vh; }
+table { border-collapse:collapse; width:100%; font-size:12.4px; white-space:nowrap; }
+th, td { padding:7px 9px; border-bottom:1px solid var(--line); text-align:right; }
+th { background:#1e2630; color:#c9d4df; font-weight:600; cursor:pointer; position:sticky; top:0; user-select:none; z-index:1; }
+th:hover { color:#fff; }
+th:first-child, td:first-child { text-align:left; }
+tbody tr:hover td { background:rgba(255,255,255,.035); }
+td.num { font-variant-numeric:tabular-nums; }
+td.note-cell { text-align:left; white-space:normal; min-width:220px; max-width:420px; color:#b8c4d0; font-size:11.5px; }
+.pos { color:#56d364; }
+.neg { color:#ff7b72; }
+.flat { color:#b8c4d0; }
+.tick { font-weight:700; color:#dbeafe; text-decoration:none; border-bottom:1px dotted rgba(124,196,255,.45); }
+.tick:hover { color:#7cc4ff; border-bottom-color:#7cc4ff; }
+.st { display:inline-block; border-radius:999px; padding:1px 8px; font-size:11px; font-weight:600; border:1px solid var(--line); }
+.st-ACIK { color:#9ecbff; background:rgba(78,161,255,.12); border-color:rgba(78,161,255,.35); }
+.st-SL { color:#ff9a92; background:rgba(248,81,73,.12); border-color:rgba(248,81,73,.35); }
+.st-MOST_DOWN { color:#f0c36d; background:rgba(210,153,34,.12); border-color:rgba(210,153,34,.35); }
+.st-BEKLIYOR { color:#c9d4df; background:rgba(139,152,165,.12); }
+.st-GECERSIZ { color:#c9a7ff; background:rgba(163,113,247,.12); border-color:rgba(163,113,247,.3); }
+.st-VERI_YOK { color:#8b98a5; background:rgba(110,123,138,.12); }
+.empty { background:var(--card); border:1px dashed var(--line); border-radius:10px; padding:18px; color:var(--muted); text-align:center; }
+.badge { background:#223042; color:#bcd7f7; border-radius:999px; padding:1px 9px; font-size:12px; font-weight:600; }
+.badge.muted { background:#232a33; color:var(--muted); }
+.hint { color:var(--muted); font-size:12px; margin:0 0 8px; }
+details.issues { margin-top:22px; background:var(--card); border:1px solid var(--line); border-radius:10px; padding:10px 14px; }
+details.issues summary { cursor:pointer; color:#c9d4df; }
+details.issues .tbl-wrap { margin-top:10px; }
+footer { color:var(--muted); font-size:12px; margin-top:28px; }
+@media (max-width:900px) { .charts { grid-template-columns:1fr; } .chart-card.wide { grid-column:auto; } }
+@media (max-width:700px) { .wrap { padding:18px 10px 40px; } h1 { font-size:21px; } .count { margin-left:0; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>ZigZag + ZZBG + MOST — Sinyal Sonuç Paneli</h1>
+  <div class="sub">Üretim: 2026-12-29 14:19 +03 · 2 tarama raporu · 14 güncel sinyal (1d: 14 · 1h: 0) · Tarama 1 + Tarama 2 · değerlendirme taze auto_adjust veriyle</div>
+  <div class="params"><span class="pill">Tarama 1 · ZigZag <b>%4</b></span><span class="pill">Tarama 2 · ZZBG 1d <b>D9/Dev60/B9</b></span><span class="pill">Tarama 2 · ZZBG 1h <b>D27/Dev135/B4</b></span><span class="pill">MOST <b>EMA(8, %1.5)</b></span><span class="pill">Hacim <b>SMA(20) üstü</b></span><span class="pill">Min Risk <b>%0.1</b></span><span class="pill">Giriş <b>sonraki bar açılışı</b></span><span class="pill">Çıkış <b>Close &lt; SL veya MOST aşağı kesişimi</b></span><span class="pill ok">Maliyet modeli yok</span></div>
+
+  <div class="note">
+    <b>Yöntem:</b> Yalnızca tarama raporlarındaki <b>güncel sinyaller</b> (signals-1d ve signals-1h) değerlendirilir; raporlardaki
+    eski sinyal listeleri (son 10/24 bar) kapsam dışıdır. Günlük (1d) ve saatlik (1h) sonuçlar ayrı bölümlerde gösterilir.
+    <b>Tarama 1</b> klasik ZigZag %4 + MOST EMA(8, %1.5), <b>Tarama 2</b> ZZBG (1d D9/Dev60/B9, 1h D27/Dev135/B4) + MOST EMA(8, %1.5)
+    kurallarıyla değerlendirilir. Aynı sinyal aynı taramada birden çok raporda geçiyorsa tekilleştirilir; Tarama 1 ve Tarama 2 kayıtları
+    ayrı tutulur. Her hisse için yfinance'ten taze düzeltilmiş (auto_adjust) veri indirilir. Sinyal barı ve seviyeler (SL, referans tepe,
+    MOST) raporun tarayıcı motoruyla güncel seride yeniden hesaplanır; rapor değeriyle fark varsa Not sütununda gösterilir. Strateji sonucu backtest ile aynı
+    kuralları kullanır: giriş sinyalden sonraki barın açılışından; çıkış Close &lt; SL ise o bar kapanışından (SL), MOST aşağı
+    kesişiminde o bar kapanışından (MOST Aşağı). Sabit kâr hedefi ve maliyet yoktur. Kapanmayan pozisyon son kapanmış barın
+    kapanışıyla <b>Açık</b> olarak işaretlenir. Ufuk getirileri giriş barından itibaren +1/+3/+5/+10/+20 bar (1h'de +24 bar)
+    kapanışa göre, MFE/MAE ise giriş sonrası en yüksek/en düşük fiyata göre hesaplanır. Yatırım tavsiyesi değildir.
+  </div>
+
+  <h2>Tarama 1 / Tarama 2 Karşılaştırma Özeti</h2>
+  <p class="hint">Her tarayıcının kendi parametreleriyle değerlendirilen güncel sinyal özeti; iki tarama aynı sinyali üretse de kayıtlar ayrı kalır.</p>
+  <div class="tbl-wrap"><table id="scan-compare" class="static-sort"><thead><tr><th>Tarama</th><th>Dilim</th><th>Motor / Ayarlar</th><th>Sinyal</th><th>Değerlendirilen</th><th>Kapanan</th><th>Açık</th><th>Win %</th><th>Ort. P/L %</th><th>Ort. R</th></tr></thead><tbody><tr><td><span class="badge">Tarama 1</span></td><td>1d</td><td>ZigZag %4</td><td>12</td><td>0</td><td>0</td><td>0</td><td>—</td><td><span class="">—</span></td><td>—</td></tr><tr><td><span class="badge">Tarama 1</span></td><td>1h</td><td>ZigZag %4</td><td>0</td><td>0</td><td>0</td><td>0</td><td>—</td><td><span class="">—</span></td><td>—</td></tr><tr><td><span class="badge">Tarama 2</span></td><td>1d</td><td>ZZBG D9/Dev60/B9</td><td>2</td><td>0</td><td>0</td><td>0</td><td>—</td><td><span class="">—</span></td><td>—</td></tr><tr><td><span class="badge">Tarama 2</span></td><td>1h</td><td>ZZBG D27/Dev135/B4</td><td>0</td><td>0</td><td>0</td><td>0</td><td>—</td><td><span class="">—</span></td><td>—</td></tr></tbody></table></div>
+
+  <section class="tfsec" id="sec-1d">
+    <h2>Günlük (1d) Sonuçları <span class="badge">14 güncel sinyal</span></h2>
+    <div class="kpis"><div class="kpi acc"><b>14</b><span>güncel sinyal</span><small>tekilleştirilmiş</small></div><div class="kpi "><b>0</b><span>değerlendirilen (giriş var)</span><small>Kapanan 0 · Açık 0</small></div><div class="kpi good"><b>0</b><span>kazanan sinyal</span><small>anlık P/L &gt; 0</small></div><div class="kpi bad"><b>0</b><span>kaybeden sinyal</span><small>anlık P/L &lt; 0</small></div><div class="kpi "><b>—</b><span>win rate</span><small>kazanan / (kazanan + kaybeden)</small></div><div class="kpi "><b>—</b><span>ortalama getiri</span><small>medyan —</small></div><div class="kpi "><b>—</b><span>ortalama R</span><small>medyan R —</small></div><div class="kpi "><b>0</b><span>kapanan işlem</span><small>SL 0 · MOST Aşağı 0</small></div><div class="kpi acc"><b>0</b><span>açık pozisyon</span><small>son kapanmış bar P/L&#x27;si</small></div><div class="kpi warn"><b>14</b><span>bekleyen</span><small>giriş sonraki bar açılışı</small></div><div class="kpi warn"><b>0</b><span>geçersiz giriş</span><small>seviye / risk şartı</small></div><div class="kpi "><b>0</b><span>veri yok</span><small>sinyal barı bulunamadı</small></div><div class="kpi good"><b>—</b><span>en iyi sinyal</span></div><div class="kpi bad"><b>—</b><span>en kötü sinyal</span></div></div>
+    
+  <div class="charts">
+    <div class="chart-card wide">
+      <h3>Kümülatif ortalama getiri eğrisi (1d)</h3>
+      <p class="ch-sub">Sinyal tarihine göre sıralı; her nokta o ana kadarki 1d sinyallerinin ortalama P/L'si (girişe göre, %).</p>
+      <div class="chart-empty">Veri yok</div>
+    </div>
+    <div class="chart-card">
+      <h3>Kâr / zarar dağılımı (1d)</h3>
+      <p class="ch-sub">Değerlendirilen 1d sinyallerinin P/L (%) histogramı.</p>
+      <div class="chart-empty">Veri yok</div>
+    </div>
+    <div class="chart-card">
+      <h3>Sonuç dağılımı (1d)</h3>
+      <p class="ch-sub">Kapanan, açık, bekleyen ve geçersiz kayıtların dağılımı.</p>
+      <svg class="chart-svg" viewBox="0 0 520 252" preserveAspectRatio="xMidYMid meet" role="img" xmlns="http://www.w3.org/2000/svg"><circle cx="128" cy="126" r="78" fill="none" stroke="#8b98a5" stroke-width="28" stroke-dasharray="490.088 0.000" stroke-dashoffset="-0.000" transform="rotate(-90 128 126)"><title>Bekliyor: 14 (%100.0)</title></circle><text x="128" y="124" text-anchor="middle" font-size="28" font-weight="700" fill="#e6edf3">14</text><text x="128" y="145" text-anchor="middle" font-size="11" fill="#8b98a5">sinyal</text><rect x="272" y="35" width="11" height="11" rx="2" fill="#8b98a5"/><text x="290" y="44" font-size="11.5" fill="#c9d4df">Bekliyor</text><text x="504" y="44" text-anchor="end" font-size="11.5" fill="#e6edf3" font-weight="600">14</text></svg>
+    </div>
+    <div class="chart-card wide">
+      <h3>Ufuk getirileri — 1d (ortalama %)</h3>
+      <p class="ch-sub">Giriş barından itibaren +1, +3, +5, +10, +20 bar kapanışa göre ortalama getiri.</p>
+      <div class="chart-empty">Veri yok</div>
+    </div>
+    <div class="chart-card wide">
+      <h3>En çok kazandıran / kaybettiren hisseler (1d)</h3>
+      <p class="ch-sub">Hisse başına ortalama P/L (%), sinyal sayısı parantez içinde; en iyi 5 ve en kötü 5.</p>
+      <div class="chart-empty">Veri yok</div>
+    </div>
+    <div class="chart-card">
+      <h3>Risk (SL mesafe %) ↔ getiri (1d)</h3>
+      <p class="ch-sub">Girişe göre SL mesafesi (%) ile gerçekleşen/anlık P/L (%) saçılımı.</p>
+      <div class="chart-empty">Veri yok</div>
+    </div>
+    <div class="chart-card">
+      <h3>Hacim/SMA ↔ getiri (1d)</h3>
+      <p class="ch-sub">Sinyal barındaki Hacim/SMA(20) oranı ile P/L (%) saçılımı.</p>
+      <div class="chart-empty">Veri yok</div>
+    </div>
+  </div>
+    <h2>Sonuç Tablosu — Günlük (1d) <span class="badge">14</span></h2>
+    <p class="hint">Sütun başlığına tıklayarak sırala; durum/sonuç seçicileri, arama ve tarih aralığıyla filtrele. CSV indir butonu görünen satırları indirir.</p>
+    <div class="toolbar">
+      <select data-role="scan" title="Tarama filtresi">
+        <option value="">Tüm taramalar</option>
+        <option value="tarama1">Tarama 1 (ZigZag)</option>
+        <option value="tarama2">Tarama 2 (ZZBG)</option>
+      </select>
+      <select data-role="status" title="Durum filtresi">
+        <option value="">Tüm durumlar</option>
+        <option value="ACIK">Açık</option>
+        <option value="SL">SL</option>
+        <option value="MOST_DOWN">MOST Aşağı</option>
+        <option value="BEKLIYOR">Bekliyor</option>
+        <option value="GECERSIZ">Geçersiz</option>
+        <option value="VERI_YOK">Veri yok</option>
+      </select>
+      <select data-role="result" title="Sonuç filtresi">
+        <option value="">Tüm sonuçlar</option>
+        <option value="win">Kazananlar</option>
+        <option value="lose">Kaybedenler</option>
+        <option value="filled">Değerlendirilen (giriş var)</option>
+        <option value="closed">Kapananlar</option>
+        <option value="open">Açık olanlar</option>
+        <option value="pending">Bekleyenler</option>
+        <option value="invalid">Geçersizler</option>
+        <option value="nodata">Veri yok</option>
+      </select>
+      <input type="search" data-role="q" placeholder="Hisse ara (örn. MEDTR)">
+      <label>Tarih <input type="date" data-role="from"></label>
+      <label>– <input type="date" data-role="to"></label>
+      <button class="btn" data-role="csv" type="button">CSV indir</button>
+      <span class="count" data-role="count"></span>
+    </div>
+    <div class="tbl-wrap">
+      <table id="signals-1d" class="signals">
+        <thead></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <h2>Hisse Özeti — Günlük (1d) <span class="badge muted">12 hisse</span></h2>
+    <p class="hint">Hisse başına sinyal sayısı, kazanan/kaybeden dağılımı ve ortalama getiri. Sütun başlığına tıklayarak sırala.</p>
+    <div class="tbl-wrap"><table id="ticker-summary-1d" class="static-sort"><thead><tr><th>Hisse</th><th>Sinyal</th><th>Değerlendirilen</th><th>Kapanan</th><th>Açık</th><th>Kazanan</th><th>Kaybeden</th><th>Win %</th><th>Ort. P/L %</th><th>Ort. R</th><th>En İyi %</th><th>En Kötü %</th></tr></thead><tbody><tr><td><a class="tick" href="https://tr.tradingview.com/chart/?symbol=BIST%3AAYGAZ" target="_blank" rel="noopener noreferrer">AYGAZ</a></td><td>2</td><td>0</td><td>0</td><td>0</td><td>0</td><td>0</td><td>—</td><td><span class="">—</span></td><td>—</td><td>—</td><td>—</td></tr><tr><td><a class="tick" href="https://tr.tradingview.com/chart/?symbol=BIST%3AISGYO" target="_blank" rel="noopener noreferrer">ISGYO</a></td><td>2</td><td>0</td><td>0</td><td>0</td><td>0</td><td>0</td><td>—</td><td><span class="">—</span></td><td>—</td><td>—</td><td>—</td></tr><tr><td><a class="tick" href="https://tr.tradingview.com/chart/?symbol=BIST%3ABIOEN" target="_blank" rel="noopener noreferrer">BIOEN</a></td><td>1</td><td>0</td><td>0</td><td>0</td><td>0</td><td>0</td><td>—</td><td><span class="">—</span></td><td>—</td><td>—</td><td>—</td></tr><tr><td><a class="tick" href="https://tr.tradingview.com/chart/?symbol=BIST%3ABJKAS" target="_blank" rel="noopener noreferrer">BJKAS</a></td><td>1</td><td>0</td><td>0</td><td>0</td><td>0</td><td>0</td><td>—</td><td><span class="">—</span></td><td>—</td><td>—</td><td>—</td></tr><tr><td><a class="tick" href="https://tr.tradingview.com/chart/?symbol=BIST%3ADZGYO" target="_blank" rel="noopener noreferrer">DZGYO</a></td><td>1</td><td>0</td><td>0</td><td>0</td><td>0</td><td>0</td><td>—</td><td><span class="">—</span></td><td>—</td><td>—</td><td>—</td></tr><tr><td><a class="tick" href="https://tr.tradingview.com/chart/?symbol=BIST%3AEDATA" target="_blank" rel="noopener noreferrer">EDATA</a></td><td>1</td><td>0</td><td>0</td><td>0</td><td>0</td><td>0</td><td>—</td><td><span class="">—</span></td><td>—</td><td>—</td><td>—</td></tr><tr><td><a class="tick" href="https://tr.tradingview.com/chart/?symbol=BIST%3AFENER" target="_blank" rel="noopener noreferrer">FENER</a></td><td>1</td><td>0</td><td>0</td><td>0</td><td>0</td><td>0</td><td>—</td><td><span class="">—</span></td><td>—</td><td>—</td><td>—</td></tr><tr><td><a class="tick" href="https://tr.tradingview.com/chart/?symbol=BIST%3ASERNT" target="_blank" rel="noopener noreferrer">SERNT</a></td><td>1</td><td>0</td><td>0</td><td>0</td><td>0</td><td>0</td><td>—</td><td><span class="">—</span></td><td>—</td><td>—</td><td>—</td></tr><tr><td><a class="tick" href="https://tr.tradingview.com/chart/?symbol=BIST%3ASKYLP" target="_blank" rel="noopener noreferrer">SKYLP</a></td><td>1</td><td>0</td><td>0</td><td>0</td><td>0</td><td>0</td><td>—</td><td><span class="">—</span></td><td>—</td><td>—</td><td>—</td></tr><tr><td><a class="tick" href="https://tr.tradingview.com/chart/?symbol=BIST%3AYESIL" target="_blank" rel="noopener noreferrer">YESIL</a></td><td>1</td><td>0</td><td>0</td><td>0</td><td>0</td><td>0</td><td>—</td><td><span class="">—</span></td><td>—</td><td>—</td><td>—</td></tr><tr><td><a class="tick" href="https://tr.tradingview.com/chart/?symbol=BIST%3AYYAPI" target="_blank" rel="noopener noreferrer">YYAPI</a></td><td>1</td><td>0</td><td>0</td><td>0</td><td>0</td><td>0</td><td>—</td><td><span class="">—</span></td><td>—</td><td>—</td><td>—</td></tr><tr><td><a class="tick" href="https://tr.tradingview.com/chart/?symbol=BIST%3AYYLGD" target="_blank" rel="noopener noreferrer">YYLGD</a></td><td>1</td><td>0</td><td>0</td><td>0</td><td>0</td><td>0</td><td>—</td><td><span class="">—</span></td><td>—</td><td>—</td><td>—</td></tr></tbody></table></div>
+  </section>
+  <section class="tfsec" id="sec-1h">
+    <h2>Saatlik (1h) Sonuçları <span class="badge muted">0 sinyal</span></h2>
+    <div class="empty">Bu dilimde güncel sinyal yok. Yeni tarama raporunda 1h güncel sinyali çıkarsa burada değerlendirilir.</div>
+  </section>
+
+  <h2>Kaynak Raporlar <span class="badge muted">2</span></h2>
+  <p class="hint">Değerlendirmeye alınan tarama raporları (kök + Taramalar klasörü). Her rapor tarayıcı kimliğine göre etiketlenir; yalnızca güncel sinyal sayıları gösterilir.</p>
+  <div class="tbl-wrap"><table id="sources-table" class="static-sort"><thead><tr><th>Tarama</th><th>Rapor</th><th>Üretim</th><th>1d güncel sinyal</th><th>1h güncel sinyal</th><th>Mod</th><th>Yol</th></tr></thead><tbody><tr><td><span class="badge">Tarama 1</span></td><td><b>20261229_1418_tarama.html</b></td><td>2026-12-29 14:18 +03</td><td>12</td><td>0</td><td>json</td><td>20261229_1418_tarama.html</td></tr><tr><td><span class="badge">Tarama 2</span></td><td><b>20261229_1418_tarama.html</b></td><td>2026-12-29 14:18 +03</td><td>2</td><td>0</td><td>json</td><td>20261229_1418_tarama.html</td></tr></tbody></table></div>
+
+  <details class="issues">
+    <summary>Notlar ve uyarılar (14 kayıt)</summary>
+    <div class="tbl-wrap"><table id="issues-table" class="static-sort"><thead><tr><th>Hisse</th><th>Tarama</th><th>TF</th><th>Sinyal Zamanı</th><th>Durum</th><th>Not</th></tr></thead><tbody><tr><td><a class="tick" href="https://tr.tradingview.com/chart/?symbol=BIST%3AYYLGD" target="_blank" rel="noopener noreferrer">YYLGD</a></td><td>Tarama 1</td><td>1d</td><td>2026-12-28</td><td><span class="st st-BEKLIYOR">Bekliyor</span></td><td><span class="note-cell">Sinyal son kapanmış barda; giriş bir sonraki barın açılışında oluşacak</span></td></tr><tr><td><a class="tick" href="https://tr.tradingview.com/chart/?symbol=BIST%3AYYAPI" target="_blank" rel="noopener noreferrer">YYAPI</a></td><td>Tarama 1</td><td>1d</td><td>2026-12-28</td><td><span class="st st-BEKLIYOR">Bekliyor</span></td><td><span class="note-cell">Sinyal son kapanmış barda; giriş bir sonraki barın açılışında oluşacak</span></td></tr><tr><td><a class="tick" href="https://tr.tradingview.com/chart/?symbol=BIST%3AYESIL" target="_blank" rel="noopener noreferrer">YESIL</a></td><td>Tarama 1</td><td>1d</td><td>2026-12-28</td><td><span class="st st-BEKLIYOR">Bekliyor</span></td><td><span class="note-cell">Sinyal son kapanmış barda; giriş bir sonraki barın açılışında oluşacak</span></td></tr><tr><td><a class="tick" href="https://tr.tradingview.com/chart/?symbol=BIST%3ASKYLP" target="_blank" rel="noopener noreferrer">SKYLP</a></td><td>Tarama 1</td><td>1d</td><td>2026-12-28</td><td><span class="st st-BEKLIYOR">Bekliyor</span></td><td><span class="note-cell">Sinyal son kapanmış barda; giriş bir sonraki barın açılışında oluşacak</span></td></tr><tr><td><a class="tick" href="https://tr.tradingview.com/chart/?symbol=BIST%3ASERNT" target="_blank" rel="noopener noreferrer">SERNT</a></td><td>Tarama 1</td><td>1d</td><td>2026-12-28</td><td><span class="st st-BEKLIYOR">Bekliyor</span></td><td><span class="note-cell">Sinyal son kapanmış barda; giriş bir sonraki barın açılışında oluşacak</span></td></tr><tr><td><a class="tick" href="https://tr.tradingview.com/chart/?symbol=BIST%3AISGYO" target="_blank" rel="noopener noreferrer">ISGYO</a></td><td>Tarama 1</td><td>1d</td><td>2026-12-28</td><td><span class="st st-BEKLIYOR">Bekliyor</span></td><td><span class="note-cell">Sinyal son kapanmış barda; giriş bir sonraki barın açılışında oluşacak</span></td></tr><tr><td><a class="tick" href="https://tr.tradingview.com/chart/?symbol=BIST%3AISGYO" target="_blank" rel="noopener noreferrer">ISGYO</a></td><td>Tarama 2</td><td>1d</td><td>2026-12-28</td><td><span class="st st-BEKLIYOR">Bekliyor</span></td><td><span class="note-cell">Sinyal son kapanmış barda; giriş bir sonraki barın açılışında oluşacak</span></td></tr><tr><td><a class="tick" href="https://tr.tradingview.com/chart/?symbol=BIST%3AFENER" target="_blank" rel="noopener noreferrer">FENER</a></td><td>Tarama 1</td><td>1d</td><td>2026-12-28</td><td><span class="st st-BEKLIYOR">Bekliyor</span></td><td><span class="note-cell">Sinyal son kapanmış barda; giriş bir sonraki barın açılışında oluşacak</span></td></tr><tr><td><a class="tick" href="https://tr.tradingview.com/chart/?symbol=BIST%3AEDATA" target="_blank" rel="noopener noreferrer">EDATA</a></td><td>Tarama 1</td><td>1d</td><td>2026-12-28</td><td><span class="st st-BEKLIYOR">Bekliyor</span></td><td><span class="note-cell">Sinyal son kapanmış barda; giriş bir sonraki barın açılışında oluşacak</span></td></tr><tr><td><a class="tick" href="https://tr.tradingview.com/chart/?symbol=BIST%3ADZGYO" target="_blank" rel="noopener noreferrer">DZGYO</a></td><td>Tarama 1</td><td>1d</td><td>2026-12-28</td><td><span class="st st-BEKLIYOR">Bekliyor</span></td><td><span class="note-cell">Sinyal son kapanmış barda; giriş bir sonraki barın açılışında oluşacak</span></td></tr><tr><td><a class="tick" href="https://tr.tradingview.com/chart/?symbol=BIST%3ABJKAS" target="_blank" rel="noopener noreferrer">BJKAS</a></td><td>Tarama 1</td><td>1d</td><td>2026-12-28</td><td><span class="st st-BEKLIYOR">Bekliyor</span></td><td><span class="note-cell">Sinyal son kapanmış barda; giriş bir sonraki barın açılışında oluşacak</span></td></tr><tr><td><a class="tick" href="https://tr.tradingview.com/chart/?symbol=BIST%3ABIOEN" target="_blank" rel="noopener noreferrer">BIOEN</a></td><td>Tarama 1</td><td>1d</td><td>2026-12-28</td><td><span class="st st-BEKLIYOR">Bekliyor</span></td><td><span class="note-cell">Sinyal son kapanmış barda; giriş bir sonraki barın açılışında oluşacak</span></td></tr><tr><td><a class="tick" href="https://tr.tradingview.com/chart/?symbol=BIST%3AAYGAZ" target="_blank" rel="noopener noreferrer">AYGAZ</a></td><td>Tarama 1</td><td>1d</td><td>2026-12-28</td><td><span class="st st-BEKLIYOR">Bekliyor</span></td><td><span class="note-cell">Sinyal son kapanmış barda; giriş bir sonraki barın açılışında oluşacak</span></td></tr><tr><td><a class="tick" href="https://tr.tradingview.com/chart/?symbol=BIST%3AAYGAZ" target="_blank" rel="noopener noreferrer">AYGAZ</a></td><td>Tarama 2</td><td>1d</td><td>2026-12-28</td><td><span class="st st-BEKLIYOR">Bekliyor</span></td><td><span class="note-cell">Sinyal son kapanmış barda; giriş bir sonraki barın açılışında oluşacak</span></td></tr></tbody></table></div>
+  </details>
+
+  <footer>Bu dashboard tek dosyadır; harici kaynak/CDN kullanmaz. Veriler yfinance üzerinden alınmıştır (auto_adjust). Yatırım tavsiyesi değildir.</footer>
+</div>
+<script>
+window.__SONUC__ = {"generated_at":"2026-12-29 14:19 +03","params":{"ZIGZAG_DEV":4.0,"MOST_PERIOD":8,"MOST_PERCENT":1.5,"USE_VOL_FILTER":true,"VOL_MA_PERIOD":20,"MIN_RR":0.0,"MIN_RISK_PCT":0.1},"scanners":{"tarama1":{"label":"Tarama 1","engine":"classic_pct","zigzag_dev":4.0,"zzbg_params":{}},"tarama2":{"label":"Tarama 2","engine":"zzbg","zigzag_dev":null,"zzbg_params":{"1d":{"depth":9,"deviation_ticks":60.0,"backstep":9},"1h":{"depth":27,"deviation_ticks":135.0,"backstep":4}}}},"summary":{"overall":{"total":14,"filled":0,"closed":0,"open":0,"pending":14,"invalid":0,"nodata":0,"winners":0,"losers":0,"flat":0,"win_rate":null,"avg_return":null,"median_return":null,"avg_r":null,"median_r":null,"exit_sl":0,"exit_most":0,"best":null,"worst":null},"by_tf":{"1d":{"total":14,"filled":0,"closed":0,"open":0,"pending":14,"invalid":0,"nodata":0,"winners":0,"losers":0,"flat":0,"win_rate":null,"avg_return":null,"median_return":null,"avg_r":null,"median_r":null,"exit_sl":0,"exit_most":0,"best":null,"worst":null},"1h":{"total":0,"filled":0,"closed":0,"open":0,"pending":0,"invalid":0,"nodata":0,"winners":0,"losers":0,"flat":0,"win_rate":null,"avg_return":null,"median_return":null,"avg_r":null,"median_r":null,"exit_sl":0,"exit_most":0,"best":null,"worst":null}},"by_scan":{"tarama1":{"label":"Tarama 1","engine":"classic_pct","overall":{"total":12,"filled":0,"closed":0,"open":0,"pending":12,"invalid":0,"nodata":0,"winners":0,"losers":0,"flat":0,"win_rate":null,"avg_return":null,"median_return":null,"avg_r":null,"median_r":null,"exit_sl":0,"exit_most":0,"best":null,"worst":null},"by_tf":{"1d":{"total":12,"filled":0,"closed":0,"open":0,"pending":12,"invalid":0,"nodata":0,"winners":0,"losers":0,"flat":0,"win_rate":null,"avg_return":null,"median_return":null,"avg_r":null,"median_r":null,"exit_sl":0,"exit_most":0,"best":null,"worst":null},"1h":{"total":0,"filled":0,"closed":0,"open":0,"pending":0,"invalid":0,"nodata":0,"winners":0,"losers":0,"flat":0,"win_rate":null,"avg_return":null,"median_return":null,"avg_r":null,"median_r":null,"exit_sl":0,"exit_most":0,"best":null,"worst":null}}},"tarama2":{"label":"Tarama 2","engine":"zzbg","overall":{"total":2,"filled":0,"closed":0,"open":0,"pending":2,"invalid":0,"nodata":0,"winners":0,"losers":0,"flat":0,"win_rate":null,"avg_return":null,"median_return":null,"avg_r":null,"median_r":null,"exit_sl":0,"exit_most":0,"best":null,"worst":null},"by_tf":{"1d":{"total":2,"filled":0,"closed":0,"open":0,"pending":2,"invalid":0,"nodata":0,"winners":0,"losers":0,"flat":0,"win_rate":null,"avg_return":null,"median_return":null,"avg_r":null,"median_r":null,"exit_sl":0,"exit_most":0,"best":null,"worst":null},"1h":{"total":0,"filled":0,"closed":0,"open":0,"pending":0,"invalid":0,"nodata":0,"winners":0,"losers":0,"flat":0,"win_rate":null,"avg_return":null,"median_return":null,"avg_r":null,"median_r":null,"exit_sl":0,"exit_most":0,"best":null,"worst":null}}}}},"sources":[{"name":"20261229_1418_tarama.html","path":"20261229_1418_tarama.html","generated_at":"2026-12-29 14:18 +03","scan_id":"tarama1","scan_label":"Tarama 1","engine":"classic_pct","params":{"MOST_PERIOD":8,"MOST_PERCENT":1.5,"USE_VOL_FILTER":true,"VOL_MA_PERIOD":20,"MIN_RR":0.0,"MIN_RISK_PCT":0.1,"ENGINE":"classic_pct","ZIGZAG_DEV":4.0},"counts":{"1d_signal":12,"1h_signal":0},"parse_mode":"json","error":null},{"name":"20261229_1418_tarama.html","path":"20261229_1418_tarama.html","generated_at":"2026-12-29 14:18 +03","scan_id":"tarama2","scan_label":"Tarama 2","engine":"zzbg","params":{"MOST_PERIOD":8,"MOST_PERCENT":1.5,"USE_VOL_FILTER":true,"VOL_MA_PERIOD":20,"MIN_RR":0.0,"MIN_RISK_PCT":0.1,"ENGINE":"zzbg","params_by_tf":{"1d":{"depth":9,"deviation_ticks":60.0,"backstep":9},"1h":{"depth":27,"deviation_ticks":135.0,"backstep":4}}},"counts":{"1d_signal":2,"1h_signal":0},"parse_mode":"json","error":null}],"records":[{"ticker":"AYGAZ","tf":"1d","signal_time":"2026-12-28","kind":"signal","scan_id":"tarama1","scan_label":"Tarama 1","engine":"classic_pct","status":"BEKLIYOR","is_open":false,"is_closed":false,"is_filled":false,"report_close":254.0,"report_sl":224.60342752207882,"report_ref_high":259.0,"report_ref_rr":0.17008785645861738,"report_vol_ratio":1.3904235407558898,"report_risk_pct":11.573453731465031,"eval_close":254.0,"eval_sl":224.60342752207882,"eval_ref_high":259.0,"eval_ref_rr":0.17008785645861738,"eval_vol_ratio":1.3904235407558898,"eval_risk_pct":11.573453731465031,"eval_signal_valid":true,"entry_time":null,"entry_price":null,"sl_used":224.60342752207882,"risk_pct":11.573453731465031,"exit_time":null,"exit_price":null,"exit_reason":null,"pnl_pct":null,"r_mult":null,"holding_bars":null,"mfe_pct":null,"mae_pct":null,"h1":null,"h3":null,"h5":null,"h10":null,"h20":null,"vol_ratio":1.3904235407558898,"ref_rr":0.17008785645861738,"ref_high":259.0,"sources":["20261229_1418_tarama.html"],"note":"Sinyal son kapanmış barda; giriş bir sonraki barın açılışında oluşacak","data_error":null,"bars_available":5667,"data_start":"2004-05-20","data_end":"2026-12-28"},{"ticker":"AYGAZ","tf":"1d","signal_time":"2026-12-28","kind":"signal","scan_id":"tarama2","scan_label":"Tarama 2","engine":"zzbg","status":"BEKLIYOR","is_open":false,"is_closed":false,"is_filled":false,"report_close":254.0,"report_sl":232.15558449047253,"report_ref_high":280.26389727146505,"report_ref_rr":1.2023163201601814,"report_vol_ratio":1.3904235407558898,"report_risk_pct":8.600163586428136,"eval_close":254.0,"eval_sl":232.15558449047253,"eval_ref_high":280.26389727146505,"eval_ref_rr":1.2023163201601814,"eval_vol_ratio":1.3904235407558898,"eval_risk_pct":8.600163586428136,"eval_signal_valid":true,"entry_time":null,"entry_price":null,"sl_used":232.15558449047253,"risk_pct":8.600163586428136,"exit_time":null,"exit_price":null,"exit_reason":null,"pnl_pct":null,"r_mult":null,"holding_bars":null,"mfe_pct":null,"mae_pct":null,"h1":null,"h3":null,"h5":null,"h10":null,"h20":null,"vol_ratio":1.3904235407558898,"ref_rr":1.2023163201601814,"ref_high":280.26389727146505,"sources":["20261229_1418_tarama.html"],"note":"Sinyal son kapanmış barda; giriş bir sonraki barın açılışında oluşacak","data_error":null,"bars_available":5667,"data_start":"2004-05-20","data_end":"2026-12-28"},{"ticker":"BIOEN","tf":"1d","signal_time":"2026-12-28","kind":"signal","scan_id":"tarama1","scan_label":"Tarama 1","engine":"classic_pct","status":"BEKLIYOR","is_open":false,"is_closed":false,"is_filled":false,"report_close":12.300000190734863,"report_sl":10.850000381469727,"report_ref_high":11.770000457763672,"report_ref_rr":null,"report_vol_ratio":1.0874526202639834,"report_risk_pct":11.788616152684032,"eval_close":12.300000190734863,"eval_sl":10.850000381469727,"eval_ref_high":11.770000457763672,"eval_ref_rr":null,"eval_vol_ratio":1.0874526202639834,"eval_risk_pct":11.788616152684032,"eval_signal_valid":true,"entry_time":null,"entry_price":null,"sl_used":10.850000381469727,"risk_pct":11.788616152684032,"exit_time":null,"exit_price":null,"exit_reason":null,"pnl_pct":null,"r_mult":null,"holding_bars":null,"mfe_pct":null,"mae_pct":null,"h1":null,"h3":null,"h5":null,"h10":null,"h20":null,"vol_ratio":1.0874526202639834,"ref_rr":null,"ref_high":11.770000457763672,"sources":["20261229_1418_tarama.html"],"note":"Sinyal son kapanmış barda; giriş bir sonraki barın açılışında oluşacak","data_error":null,"bars_available":1416,"data_start":"2021-04-28","data_end":"2026-12-28"},{"ticker":"BJKAS","tf":"1d","signal_time":"2026-12-28","kind":"signal","scan_id":"tarama1","scan_label":"Tarama 1","engine":"classic_pct","status":"BEKLIYOR","is_open":false,"is_closed":false,"is_filled":false,"report_close":1.0199999809265137,"report_sl":0.9200000166893005,"report_ref_high":0.9599999785423279,"report_ref_rr":null,"report_vol_ratio":1.1082419716878704,"report_risk_pct":9.80391824580021,"eval_close":1.0199999809265137,"eval_sl":0.9200000166893005,"eval_ref_high":0.9599999785423279,"eval_ref_rr":null,"eval_vol_ratio":1.1082419716878704,"eval_risk_pct":9.80391824580021,"eval_signal_valid":true,"entry_time":null,"entry_price":null,"sl_used":0.9200000166893005,"risk_pct":9.80391824580021,"exit_time":null,"exit_price":null,"exit_reason":null,"pnl_pct":null,"r_mult":null,"holding_bars":null,"mfe_pct":null,"mae_pct":null,"h1":null,"h3":null,"h5":null,"h10":null,"h20":null,"vol_ratio":1.1082419716878704,"ref_rr":null,"ref_high":0.9599999785423279,"sources":["20261229_1418_tarama.html"],"note":"Sinyal son kapanmış barda; giriş bir sonraki barın açılışında oluşacak","data_error":null,"bars_available":5542,"data_start":"2004-11-22","data_end":"2026-12-28"},{"ticker":"DZGYO","tf":"1d","signal_time":"2026-12-28","kind":"signal","scan_id":"tarama1","scan_label":"Tarama 1","engine":"classic_pct","status":"BEKLIYOR","is_open":false,"is_closed":false,"is_filled":false,"report_close":8.039999961853027,"report_sl":7.070000171661377,"report_ref_high":8.140000343322754,"report_ref_rr":0.10309319907169125,"report_vol_ratio":1.1255499956740447,"report_risk_pct":12.064674064601471,"eval_close":8.039999961853027,"eval_sl":7.070000171661377,"eval_ref_high":8.140000343322754,"eval_ref_rr":0.10309319907169125,"eval_vol_ratio":1.1255499956740447,"eval_risk_pct":12.064674064601471,"eval_signal_valid":true,"entry_time":null,"entry_price":null,"sl_used":7.070000171661377,"risk_pct":12.064674064601471,"exit_time":null,"exit_price":null,"exit_reason":null,"pnl_pct":null,"r_mult":null,"holding_bars":null,"mfe_pct":null,"mae_pct":null,"h1":null,"h3":null,"h5":null,"h10":null,"h20":null,"vol_ratio":1.1255499956740447,"ref_rr":0.10309319907169125,"ref_high":8.140000343322754,"sources":["20261229_1418_tarama.html"],"note":"Sinyal son kapanmış barda; giriş bir sonraki barın açılışında oluşacak","data_error":null,"bars_available":6574,"data_start":"2000-05-10","data_end":"2026-12-28"},{"ticker":"EDATA","tf":"1d","signal_time":"2026-12-28","kind":"signal","scan_id":"tarama1","scan_label":"Tarama 1","engine":"classic_pct","status":"BEKLIYOR","is_open":false,"is_closed":false,"is_filled":false,"report_close":3.690000057220459,"report_sl":3.119999885559082,"report_ref_high":3.359999895095825,"report_ref_rr":null,"report_vol_ratio":2.6984407627067384,"report_risk_pct":15.44715888407701,"eval_close":3.690000057220459,"eval_sl":3.119999885559082,"eval_ref_high":3.359999895095825,"eval_ref_rr":null,"eval_vol_ratio":2.6984407627067384,"eval_risk_pct":15.44715888407701,"eval_signal_valid":true,"entry_time":null,"entry_price":null,"sl_used":3.119999885559082,"risk_pct":15.44715888407701,"exit_time":null,"exit_price":null,"exit_reason":null,"pnl_pct":null,"r_mult":null,"holding_bars":null,"mfe_pct":null,"mae_pct":null,"h1":null,"h3":null,"h5":null,"h10":null,"h20":null,"vol_ratio":2.6984407627067384,"ref_rr":null,"ref_high":3.359999895095825,"sources":["20261229_1418_tarama.html"],"note":"Sinyal son kapanmış barda; giriş bir sonraki barın açılışında oluşacak","data_error":null,"bars_available":1371,"data_start":"2021-07-05","data_end":"2026-12-28"},{"ticker":"FENER","tf":"1d","signal_time":"2026-12-28","kind":"signal","scan_id":"tarama1","scan_label":"Tarama 1","engine":"classic_pct","status":"BEKLIYOR","is_open":false,"is_closed":false,"is_filled":false,"report_close":1.8899999856948853,"report_sl":1.6699999570846558,"report_ref_high":1.8899999856948853,"report_ref_rr":null,"report_vol_ratio":2.3398646014567133,"report_risk_pct":11.640213242083352,"eval_close":1.8899999856948853,"eval_sl":1.6699999570846558,"eval_ref_high":1.8899999856948853,"eval_ref_rr":null,"eval_vol_ratio":2.3398646014567133,"eval_risk_pct":11.640213242083352,"eval_signal_valid":true,"entry_time":null,"entry_price":null,"sl_used":1.6699999570846558,"risk_pct":11.640213242083352,"exit_time":null,"exit_price":null,"exit_reason":null,"pnl_pct":null,"r_mult":null,"holding_bars":null,"mfe_pct":null,"mae_pct":null,"h1":null,"h3":null,"h5":null,"h10":null,"h20":null,"vol_ratio":2.3398646014567133,"ref_rr":null,"ref_high":1.8899999856948853,"sources":["20261229_1418_tarama.html"],"note":"Sinyal son kapanmış barda; giriş bir sonraki barın açılışında oluşacak","data_error":null,"bars_available":5609,"data_start":"2004-08-16","data_end":"2026-12-28"},{"ticker":"ISGYO","tf":"1d","signal_time":"2026-12-28","kind":"signal","scan_id":"tarama1","scan_label":"Tarama 1","engine":"classic_pct","status":"BEKLIYOR","is_open":false,"is_closed":false,"is_filled":false,"report_close":17.75,"report_sl":16.030000686645508,"report_ref_high":18.010000228881836,"report_ref_rr":0.15116298411466275,"report_vol_ratio":1.3785377156436456,"report_risk_pct":9.690136976645027,"eval_close":17.75,"eval_sl":16.030000686645508,"eval_ref_high":18.010000228881836,"eval_ref_rr":0.15116298411466275,"eval_vol_ratio":1.3785377156436456,"eval_risk_pct":9.690136976645027,"eval_signal_valid":true,"entry_time":null,"entry_price":null,"sl_used":16.030000686645508,"risk_pct":9.690136976645027,"exit_time":null,"exit_price":null,"exit_reason":null,"pnl_pct":null,"r_mult":null,"holding_bars":null,"mfe_pct":null,"mae_pct":null,"h1":null,"h3":null,"h5":null,"h10":null,"h20":null,"vol_ratio":1.3785377156436456,"ref_rr":0.15116298411466275,"ref_high":18.010000228881836,"sources":["20261229_1418_tarama.html"],"note":"Sinyal son kapanmış barda; giriş bir sonraki barın açılışında oluşacak","data_error":null,"bars_available":6588,"data_start":"2000-05-10","data_end":"2026-12-28"},{"ticker":"ISGYO","tf":"1d","signal_time":"2026-12-28","kind":"signal","scan_id":"tarama2","scan_label":"Tarama 2","engine":"zzbg","status":"BEKLIYOR","is_open":false,"is_closed":false,"is_filled":false,"report_close":17.75,"report_sl":14.680000305175781,"report_ref_high":19.84000015258789,"report_ref_rr":0.6807818763342123,"report_vol_ratio":1.3785377156436456,"report_risk_pct":17.295772928587148,"eval_close":17.75,"eval_sl":14.680000305175781,"eval_ref_high":19.84000015258789,"eval_ref_rr":0.6807818763342123,"eval_vol_ratio":1.3785377156436456,"eval_risk_pct":17.295772928587148,"eval_signal_valid":true,"entry_time":null,"entry_price":null,"sl_used":14.680000305175781,"risk_pct":17.295772928587148,"exit_time":null,"exit_price":null,"exit_reason":null,"pnl_pct":null,"r_mult":null,"holding_bars":null,"mfe_pct":null,"mae_pct":null,"h1":null,"h3":null,"h5":null,"h10":null,"h20":null,"vol_ratio":1.3785377156436456,"ref_rr":0.6807818763342123,"ref_high":19.84000015258789,"sources":["20261229_1418_tarama.html"],"note":"Sinyal son kapanmış barda; giriş bir sonraki barın açılışında oluşacak","data_error":null,"bars_available":6588,"data_start":"2000-05-10","data_end":"2026-12-28"},{"ticker":"SERNT","tf":"1d","signal_time":"2026-12-28","kind":"signal","scan_id":"tarama1","scan_label":"Tarama 1","engine":"classic_pct","status":"BEKLIYOR","is_open":false,"is_closed":false,"is_filled":false,"report_close":4.710000038146973,"report_sl":3.700000047683716,"report_ref_high":4.730000019073486,"report_ref_rr":0.01980196150035633,"report_vol_ratio":1.614244066279929,"report_risk_pct":21.443736354206383,"eval_close":4.710000038146973,"eval_sl":3.700000047683716,"eval_ref_high":4.730000019073486,"eval_ref_rr":0.01980196150035633,"eval_vol_ratio":1.614244066279929,"eval_risk_pct":21.443736354206383,"eval_signal_valid":true,"entry_time":null,"entry_price":null,"sl_used":3.700000047683716,"risk_pct":21.443736354206383,"exit_time":null,"exit_price":null,"exit_reason":null,"pnl_pct":null,"r_mult":null,"holding_bars":null,"mfe_pct":null,"mae_pct":null,"h1":null,"h3":null,"h5":null,"h10":null,"h20":null,"vol_ratio":1.614244066279929,"ref_rr":0.01980196150035633,"ref_high":4.730000019073486,"sources":["20261229_1418_tarama.html"],"note":"Sinyal son kapanmış barda; giriş bir sonraki barın açılışında oluşacak","data_error":null,"bars_available":476,"data_start":"2025-02-04","data_end":"2026-12-28"},{"ticker":"SKYLP","tf":"1d","signal_time":"2026-12-28","kind":"signal","scan_id":"tarama1","scan_label":"Tarama 1","engine":"classic_pct","status":"BEKLIYOR","is_open":false,"is_closed":false,"is_filled":false,"report_close":51.400001525878906,"report_sl":46.70000076293945,"report_ref_high":52.45000076293945,"report_ref_rr":0.22340405672697405,"report_vol_ratio":1.1627739600816447,"report_risk_pct":9.143970084462143,"eval_close":51.400001525878906,"eval_sl":46.70000076293945,"eval_ref_high":52.45000076293945,"eval_ref_rr":0.22340405672697405,"eval_vol_ratio":1.1627739600816447,"eval_risk_pct":9.143970084462143,"eval_signal_valid":true,"entry_time":null,"entry_price":null,"sl_used":46.70000076293945,"risk_pct":9.143970084462143,"exit_time":null,"exit_price":null,"exit_reason":null,"pnl_pct":null,"r_mult":null,"holding_bars":null,"mfe_pct":null,"mae_pct":null,"h1":null,"h3":null,"h5":null,"h10":null,"h20":null,"vol_ratio":1.1627739600816447,"ref_rr":0.22340405672697405,"ref_high":52.45000076293945,"sources":["20261229_1418_tarama.html"],"note":"Sinyal son kapanmış barda; giriş bir sonraki barın açılışında oluşacak","data_error":null,"bars_available":3363,"data_start":"2012-05-30","data_end":"2026-12-28"},{"ticker":"YESIL","tf":"1d","signal_time":"2026-12-28","kind":"signal","scan_id":"tarama1","scan_label":"Tarama 1","engine":"classic_pct","status":"BEKLIYOR","is_open":false,"is_closed":false,"is_filled":false,"report_close":0.5699999928474426,"report_sl":0.47999998927116394,"report_ref_high":0.5199999809265137,"report_ref_rr":null,"report_vol_ratio":1.1066523253755307,"report_risk_pct":15.789474509759632,"eval_close":0.5699999928474426,"eval_sl":0.47999998927116394,"eval_ref_high":0.5199999809265137,"eval_ref_rr":null,"eval_vol_ratio":1.1066523253755307,"eval_risk_pct":15.789474509759632,"eval_signal_valid":true,"entry_time":null,"entry_price":null,"sl_used":0.47999998927116394,"risk_pct":15.789474509759632,"exit_time":null,"exit_price":null,"exit_reason":null,"pnl_pct":null,"r_mult":null,"holding_bars":null,"mfe_pct":null,"mae_pct":null,"h1":null,"h3":null,"h5":null,"h10":null,"h20":null,"vol_ratio":1.1066523253755307,"ref_rr":null,"ref_high":0.5199999809265137,"sources":["20261229_1418_tarama.html"],"note":"Sinyal son kapanmış barda; giriş bir sonraki barın açılışında oluşacak","data_error":null,"bars_available":5541,"data_start":"2004-03-10","data_end":"2026-12-28"},{"ticker":"YYAPI","tf":"1d","signal_time":"2026-12-28","kind":"signal","scan_id":"tarama1","scan_label":"Tarama 1","engine":"classic_pct","status":"BEKLIYOR","is_open":false,"is_closed":false,"is_filled":false,"report_close":0.46000000834465027,"report_sl":0.38999998569488525,"report_ref_high":0.46000000834465027,"report_ref_rr":null,"report_vol_ratio":1.8290020440448151,"report_risk_pct":15.217395952157945,"eval_close":0.46000000834465027,"eval_sl":0.38999998569488525,"eval_ref_high":0.46000000834465027,"eval_ref_rr":null,"eval_vol_ratio":1.8290020440448151,"eval_risk_pct":15.217395952157945,"eval_signal_valid":true,"entry_time":null,"entry_price":null,"sl_used":0.38999998569488525,"risk_pct":15.217395952157945,"exit_time":null,"exit_price":null,"exit_reason":null,"pnl_pct":null,"r_mult":null,"holding_bars":null,"mfe_pct":null,"mae_pct":null,"h1":null,"h3":null,"h5":null,"h10":null,"h20":null,"vol_ratio":1.8290020440448151,"ref_rr":null,"ref_high":0.46000000834465027,"sources":["20261229_1418_tarama.html"],"note":"Sinyal son kapanmış barda; giriş bir sonraki barın açılışında oluşacak","data_error":null,"bars_available":6572,"data_start":"2000-05-10","data_end":"2026-12-28"},{"ticker":"YYLGD","tf":"1d","signal_time":"2026-12-28","kind":"signal","scan_id":"tarama1","scan_label":"Tarama 1","engine":"classic_pct","status":"BEKLIYOR","is_open":false,"is_closed":false,"is_filled":false,"report_close":6.25,"report_sl":5.809999942779541,"report_ref_high":6.099999904632568,"report_ref_rr":null,"report_vol_ratio":2.7712059157033124,"report_risk_pct":7.040000915527343,"eval_close":6.25,"eval_sl":5.809999942779541,"eval_ref_high":6.099999904632568,"eval_ref_rr":null,"eval_vol_ratio":2.7712059157033124,"eval_risk_pct":7.040000915527343,"eval_signal_valid":true,"entry_time":null,"entry_price":null,"sl_used":5.809999942779541,"risk_pct":7.040000915527343,"exit_time":null,"exit_price":null,"exit_reason":null,"pnl_pct":null,"r_mult":null,"holding_bars":null,"mfe_pct":null,"mae_pct":null,"h1":null,"h3":null,"h5":null,"h10":null,"h20":null,"vol_ratio":2.7712059157033124,"ref_rr":null,"ref_high":6.099999904632568,"sources":["20261229_1418_tarama.html"],"note":"Sinyal son kapanmış barda; giriş bir sonraki barın açılışında oluşacak","data_error":null,"bars_available":1154,"data_start":"2022-05-20","data_end":"2026-12-28"}]};
+</script>
+<script>
+
+(function () {
+  'use strict';
+  var D = window.__SONUC__ || {};
+  var recs = D.records || [];
+  var tvBase = 'https://tr.tradingview.com/chart/?symbol=BIST%3A';
+  var statusLabels = {ACIK:'Açık', SL:'SL', MOST_DOWN:'MOST Aşağı', BEKLIYOR:'Bekliyor', GECERSIZ:'Geçersiz', VERI_YOK:'Veri yok'};
+  function esc(s) {
+    return String(s === null || s === undefined ? '' : s)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  }
+  function isNum(v) { return typeof v === 'number' && isFinite(v); }
+  function fmt(v, d) { return isNum(v) ? v.toFixed(d === undefined ? 2 : d) : '—'; }
+  function fmtSigned(v, d, suffix) {
+    if (!isNum(v)) return '—';
+    return (v > 0 ? '+' : '') + v.toFixed(d === undefined ? 2 : d) + (suffix || '');
+  }
+  function pnlClass(v) { return !isNum(v) ? '' : (v > 0 ? 'pos' : (v < 0 ? 'neg' : 'flat')); }
+  function pctCell(v) {
+    if (!isNum(v)) return '<td class="num">—</td>';
+    return '<td class="num ' + pnlClass(v) + '">' + fmtSigned(v, 2, '%') + '</td>';
+  }
+  function numCell(v, d, suffix) {
+    return '<td class="num">' + (isNum(v) ? fmt(v, d) + (suffix || '') : '—') + '</td>';
+  }
+  var COLS = [
+    {key:'ticker', label:'Hisse', type:'text', render:function(r){
+      return '<td><a class="tick" href="' + tvBase + encodeURIComponent(r.ticker) + '" target="_blank" rel="noopener noreferrer">' + esc(r.ticker) + '</a></td>';
+    }},
+    {key:'scan_label', label:'Tarama', type:'text', render:function(r){
+      return '<td><span class="badge">' + esc(r.scan_label || 'Tarama 1') + '</span></td>';
+    }, sort:function(r){ return r.scan_label || ''; }},
+    {key:'signal_time', label:'Sinyal Zamanı', type:'text', render:function(r){ return '<td>' + esc(r.signal_time) + '</td>'; }},
+    {key:'status', label:'Durum', type:'text', render:function(r){
+      return '<td><span class="st st-' + esc(r.status) + '">' + esc(statusLabels[r.status] || r.status) + '</span></td>';
+    }, sort:function(r){ return statusLabels[r.status] || r.status; }},
+    {key:'entry_price', label:'Giriş', type:'num', render:function(r){ return numCell(r.entry_price, 2); }},
+    {key:'sl_used', label:'SL', type:'num', render:function(r){ return numCell(r.sl_used, 2); }},
+    {key:'exit_price', label:'Çıkış / Son', type:'num', render:function(r){ return numCell(r.exit_price, 2); }},
+    {key:'pnl_pct', label:'P/L %', type:'num', render:function(r){ return pctCell(r.pnl_pct); }},
+    {key:'r_mult', label:'R', type:'num', render:function(r){
+      return '<td class="num ' + pnlClass(r.r_mult) + '">' + fmtSigned(r.r_mult, 2) + '</td>';
+    }},
+    {key:'holding_bars', label:'Tutma (bar)', type:'num', render:function(r){
+      return '<td class="num">' + (isNum(r.holding_bars) ? String(r.holding_bars) : '—') + '</td>';
+    }},
+    {key:'h1', label:'+1b', type:'num', render:function(r){ return pctCell(r.h1); }},
+    {key:'h3', label:'+3b', type:'num', render:function(r){ return pctCell(r.h3); }},
+    {key:'h5', label:'+5b', type:'num', render:function(r){ return pctCell(r.h5); }},
+    {key:'h10', label:'+10b', type:'num', render:function(r){ return pctCell(r.h10); }},
+    {key:'h20', label:'+20b (1h:+24)', type:'num', render:function(r){ return pctCell(r.h20); }},
+    {key:'mfe_pct', label:'MFE %', type:'num', render:function(r){ return pctCell(r.mfe_pct); }},
+    {key:'mae_pct', label:'MAE %', type:'num', render:function(r){ return pctCell(r.mae_pct); }},
+    {key:'vol_ratio', label:'Hacim/SMA', type:'num', render:function(r){ return numCell(r.vol_ratio, 2, 'x'); }},
+    {key:'risk_pct', label:'SL Mesafe %', type:'num', render:function(r){ return numCell(r.risk_pct, 2, '%'); }},
+    {key:'ref_rr', label:'Ref R:R', type:'num', render:function(r){ return numCell(r.ref_rr, 2); }},
+    {key:'ref_high', label:'Ref Tepe', type:'num', render:function(r){ return numCell(r.ref_high, 2); }},
+    {key:'report_close', label:'Rapor Kapanış', type:'num', render:function(r){ return numCell(r.report_close, 2); }},
+    {key:'eval_close', label:'Güncel Kapanış', type:'num', render:function(r){ return numCell(r.eval_close, 2); }},
+    {key:'note', label:'Not', type:'text', render:function(r){ return '<td class="note-cell">' + esc(r.note || '—') + '</td>'; }},
+    {key:'sources', label:'Kaynak', type:'text', render:function(r){ return '<td class="note-cell">' + esc((r.sources || []).join(', ')) + '</td>'; },
+     sort:function(r){ return (r.sources || []).join(','); }}
+  ];
+  function sortVal(c, r) {
+    var v = c.sort ? c.sort(r) : r[c.key];
+    if (v === null || v === undefined) return null;
+    if (typeof v === 'number' && !isFinite(v)) return null;
+    return v;
+  }
+  function csvCell(v) {
+    var s = (v === null || v === undefined) ? '' : String(v);
+    return '"' + s.replace(/"/g, '""') + '"';
+  }
+  function initSection(tf, rowsAll) {
+    var sec = document.getElementById('sec-' + tf);
+    if (!sec) return;
+    var table = sec.querySelector('table.signals');
+    if (!table) return;
+    var thead = table.querySelector('thead');
+    var tbody = table.querySelector('tbody');
+    var countEl = sec.querySelector('[data-role="count"]');
+    var fScan = sec.querySelector('[data-role="scan"]');
+    var fStatus = sec.querySelector('[data-role="status"]');
+    var fResult = sec.querySelector('[data-role="result"]');
+    var fQ = sec.querySelector('[data-role="q"]');
+    var fFrom = sec.querySelector('[data-role="from"]');
+    var fTo = sec.querySelector('[data-role="to"]');
+    var btnCsv = sec.querySelector('[data-role="csv"]');
+    var state = {scan:'', status:'', result:'', q:'', from:'', to:'', sortKey:'signal_time', sortDir:-1};
+    var currentRows = [];
+    thead.innerHTML = '<tr>' + COLS.map(function (c, i) {
+      return '<th data-idx="' + i + '" title="Sıralamak için tıkla">' + esc(c.label) + '</th>';
+    }).join('') + '</tr>';
+    function filtered() {
+      var q = state.q.trim().toUpperCase();
+      return rowsAll.filter(function (r) {
+        if (state.scan && (r.scan_id || 'tarama1') !== state.scan) return false;
+        if (state.status && r.status !== state.status) return false;
+        if (state.result) {
+          var p = r.pnl_pct;
+          if (state.result === 'win' && !(r.is_filled && isNum(p) && p > 0)) return false;
+          if (state.result === 'lose' && !(r.is_filled && isNum(p) && p < 0)) return false;
+          if (state.result === 'filled' && !r.is_filled) return false;
+          if (state.result === 'closed' && !r.is_closed) return false;
+          if (state.result === 'open' && !r.is_open) return false;
+          if (state.result === 'pending' && r.status !== 'BEKLIYOR') return false;
+          if (state.result === 'invalid' && r.status !== 'GECERSIZ') return false;
+          if (state.result === 'nodata' && r.status !== 'VERI_YOK') return false;
+        }
+        if (q && String(r.ticker || '').toUpperCase().indexOf(q) === -1) return false;
+        if (state.from && String(r.signal_time || '').slice(0, 10) < state.from) return false;
+        if (state.to && String(r.signal_time || '').slice(0, 10) > state.to) return false;
+        return true;
+      });
+    }
+    function sortedRows(rows) {
+      var col = null;
+      for (var i = 0; i < COLS.length; i++) { if (COLS[i].key === state.sortKey) { col = COLS[i]; break; } }
+      if (!col) col = COLS[0];
+      var dir = state.sortDir;
+      return rows.slice().sort(function (a, b) {
+        var va = sortVal(col, a), vb = sortVal(col, b);
+        if (va === null && vb === null) return 0;
+        if (va === null) return 1;
+        if (vb === null) return -1;
+        if (typeof va === 'number' && typeof vb === 'number') return (va - vb) * dir;
+        return String(va).localeCompare(String(vb), 'tr', {numeric: true}) * dir;
+      });
+    }
+    function render() {
+      var rows = sortedRows(filtered());
+      currentRows = rows;
+      tbody.innerHTML = rows.map(function (r) {
+        return '<tr>' + COLS.map(function (c) { return c.render(r); }).join('') + '</tr>';
+      }).join('');
+      if (countEl) countEl.textContent = rows.length + ' / ' + rowsAll.length + ' kayıt';
+      var ths = thead.querySelectorAll('th');
+      for (var i = 0; i < ths.length; i++) {
+        var isSorted = COLS[i].key === state.sortKey;
+        ths[i].textContent = COLS[i].label + (isSorted ? (state.sortDir > 0 ? ' ▲' : ' ▼') : '');
+        ths[i].classList.toggle('sorted', isSorted);
+      }
+    }
+    thead.addEventListener('click', function (ev) {
+      var th = ev.target.closest ? ev.target.closest('th') : null;
+      if (!th) return;
+      var idx = parseInt(th.getAttribute('data-idx'), 10);
+      var col = COLS[idx];
+      if (!col) return;
+      if (state.sortKey === col.key) state.sortDir = -state.sortDir;
+      else { state.sortKey = col.key; state.sortDir = col.type === 'num' ? -1 : 1; }
+      render();
+    });
+    function bind(el, prop, evt) {
+      if (!el) return;
+      el.addEventListener(evt || 'change', function () { state[prop] = el.value; render(); });
+    }
+    bind(fScan, 'scan');
+    bind(fStatus, 'status');
+    bind(fResult, 'result');
+    bind(fQ, 'q', 'input');
+    bind(fFrom, 'from');
+    bind(fTo, 'to');
+    if (btnCsv) {
+      btnCsv.addEventListener('click', function () {
+        var lines = [COLS.map(function (c) { return csvCell(c.label); }).join(',')];
+        currentRows.forEach(function (r) {
+          lines.push(COLS.map(function (c) {
+            var v = c.sort ? c.sort(r) : r[c.key];
+            return csvCell(v);
+          }).join(','));
+        });
+        var blob = new Blob(['\ufeff' + lines.join('\r\n')], {type: 'text/csv;charset=utf-8'});
+        var url = URL.createObjectURL(blob);
+        var a = document.createElement('a');
+        a.href = url;
+        a.download = 'sonuc_sinyaller_' + tf + '.csv';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        setTimeout(function () { URL.revokeObjectURL(url); }, 500);
+      });
+    }
+    render();
+  }
+  initSection('1d', recs.filter(function (r) { return r.tf === '1d'; }));
+  initSection('1h', recs.filter(function (r) { return r.tf === '1h'; }));
+  Array.prototype.forEach.call(document.querySelectorAll('table.static-sort'), function (tbl) {
+    var ths = tbl.querySelectorAll('thead th');
+    Array.prototype.forEach.call(ths, function (th, idx) {
+      th.addEventListener('click', function () {
+        var tb = tbl.querySelector('tbody');
+        var rows = Array.prototype.slice.call(tb.querySelectorAll('tr'));
+        var asc = !(th.dataset.asc === '1');
+        th.dataset.asc = asc ? '1' : '0';
+        rows.sort(function (a, b) {
+          var x = (a.children[idx].textContent || '').trim();
+          var y = (b.children[idx].textContent || '').trim();
+          var nx = parseFloat(x.replace(/[^0-9.,-]/g, '').replace(/,/g, ''));
+          var ny = parseFloat(y.replace(/[^0-9.,-]/g, '').replace(/,/g, ''));
+          var both = isFinite(nx) && isFinite(ny) && /[0-9]/.test(x) && /[0-9]/.test(y);
+          if (both) return asc ? nx - ny : ny - nx;
+          return asc ? x.localeCompare(y, 'tr') : y.localeCompare(x, 'tr');
+        });
+        rows.forEach(function (r) { tb.appendChild(r); });
+      });
+    });
+  });
+})();
+
+</script>
+</body>
+</html>
