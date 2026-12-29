@@ -2,7 +2,9 @@
 
 Borsa İstanbul hisselerini iki tarama profiliyle değerlendiren, sonuçları tek HTML raporunda birleştiren ve sinyal performansını `Sonuçlar.html` panelinde gösteren araç seti.
 
-Bu klasör GitHub deposunun kökü olacak şekilde hazırlanmıştır. `Veri/` önbelleği ve `Loglar/` repoya eklenmez; üretilen HTML raporları (`Sonuçlar.html`, `*_tarama.html`, `Taramalar/`) iş akışı tarafından repoya commit edilir.
+Bu klasör GitHub deposunun kökü olacak şekilde hazırlanmıştır. `Veri/` önbelleği ve `Loglar/` repoya eklenmez; üretilen HTML raporları (`Sonuçlar.html`, `index.html`, `*_tarama.html`, `Taramalar/`) iş akışı tarafından repoya commit edilir.
+
+GitHub Pages panel adresi: <https://fkcengizhan-crypto.github.io/mszigzagmostarama/>
 
 ## Tarama profilleri
 
@@ -21,6 +23,8 @@ Varsayılan davranış: hem `1d` hem `1h` taranır. Sadece günlük tarama için
 | `Sonuc.py` | Kök ve `Taramalar/` altındaki raporları okur, sinyalleri güncel veriyle değerlendirir, `Sonuçlar.html` üretir. |
 | `TaramaZamanli.py` | BIST gün durumunu kontrol eder; açıksa sırasıyla `Tarama.py --no-open` ve `Sonuc.py --no-open` çalıştırır, `Loglar/` altına log yazar. |
 | `.github/workflows/tarama-sonuc.yml` | GitHub Actions iş akışı. `workflow_dispatch` ile tetiklenir; tarama ve sonuç adımlarını sırayla çalıştırır. |
+| `index.html` | `Sonuçlar.html` kopyası; GitHub Pages kök adresi bu dosyayı açar. Her raporda otomatik güncellenir. |
+| `.nojekyll` | GitHub Pages'in dosyaları Jekyll işlemeden olduğu gibi sunmasını sağlar. |
 | `requirements.txt` | Python bağımlılıkları. |
 | `.gitignore` | `Veri/` ve `Loglar/` dışarıda tutar; HTML raporları repoda izlenir. |
 
@@ -57,9 +61,10 @@ python Sonuc.py --no-open
    - Açıksa önce `Tarama.py --no-open`, başarılıysa `Sonuc.py --no-open` çalışır.
    - `Tarama.py` başarısız olursa `Sonuc.py` çalıştırılmaz ve iş akışı başarısız olur.
 4. Güncel rapor `Taramalar/` arşivine kopyalanır.
-5. `Sonuçlar.html`, kökteki güncel rapor ve `Taramalar/` arşivi repoya commit edilip `main` dalına push edilir.
-6. `Sonuçlar.html`, güncel `*_tarama.html` ve `Loglar/*.log` ayrıca artifact olarak yüklenir.
-7. Özet, Actions çalıştırma özetine yazılır.
+5. `Sonuçlar.html` dosyası `index.html` olarak kopyalanır; `Sonuçlar.html`, kökteki güncel rapor ve `Taramalar/` arşivi repoya commit edilip `main` dalına push edilir.
+6. GitHub Pages `main` dalı kökünden yayını otomatik günceller.
+7. `Sonuçlar.html`, güncel `*_tarama.html` ve `Loglar/*.log` ayrıca artifact olarak yüklenir.
+8. Özet, Actions çalıştırma özetine yazılır.
 
 Rapor commit'i:
 - `Sonuçlar.html` her çalıştırmada aynı dosyanın üzerine yazılır; repoda tek dosya olarak kalır.
@@ -68,6 +73,17 @@ Rapor commit'i:
 - Commit ve push için workflow `contents: write` iznini kullanır. Depo ayarlarında Actions yazma izni kısıtlıysa **Settings → Actions → General → Workflow permissions** bölümünden **Read and write permissions** seçilmelidir.
 
 Artifact adı: `bist-sonuclar-<çalıştırma_no>`; saklama süresi 30 gündür.
+
+### GitHub Pages
+
+Depo ayarlarında **Settings → Pages → Build and deployment** bölümünde kaynak `Deploy from a branch`, dal `main`, klasör `/ (root)` olarak seçilidir. `index.html` her raporda `Sonuçlar.html` ile güncellendiği için panel şu adreste açılır:
+
+<https://fkcengizhan-crypto.github.io/mszigzagmostarama/>
+
+- Kök adres `index.html` dosyasını açar.
+- `Sonuçlar.html` dosyasına doğrudan erişim de korunur.
+- Pages yayını repoya her push olduğunda birkaç dakika içinde güncellenir.
+- Public depolarda Pages sitesi herkese açıktır.
 
 Notlar:
 - İlk çalıştırmada veri önbelleği olmadığı için tam geçmiş indirilir; sonraki çalıştırmalar `Veri/` önbelleğini kullanır.
