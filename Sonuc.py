@@ -60,6 +60,7 @@ import sys
 import warnings
 from pathlib import Path
 from typing import Any, Optional
+from urllib.parse import quote as _url_quote
 
 import numpy as np
 import pandas as pd
@@ -166,6 +167,11 @@ def _display_path(path: Path) -> str:
         return str(path)
 
 
+def _source_href(path: Any) -> str:
+    """Rapor yolunu sonuç sayfasından açılabilir göreli URL'ye çevirir."""
+    return _url_quote(str(path or "").strip().replace("\\", "/"), safe="/")
+
+
 def _extract_json_payload(text: str) -> Optional[dict[str, Any]]:
     marker = "window.__SCREENER__"
     i = text.find(marker)
@@ -261,6 +267,7 @@ def _normalize_item(
     scan_id: str = "tarama1",
     scan_label: str = "Tarama 1",
     engine: str = "classic_pct",
+    report_path: str = "",
 ) -> Optional[dict[str, Any]]:
     ticker = _short_ticker(item.get("ticker"))
     sig_time = str(item.get("signal_time") or "").strip()
@@ -276,6 +283,7 @@ def _normalize_item(
         "engine": engine,
         "report_generated_at": generated_at,
         "report_name": report_name,
+        "report_path": report_path or report_name,
         "report_params": dict(params or {}),
     }
     for fld in _FLOAT_FIELDS:
@@ -330,12 +338,14 @@ def _details_to_records(
     out: list[dict[str, Any]] = []
     if not isinstance(details, list):
         return out
+    report_path = _display_path(path)
     for item in details:
         if not isinstance(item, dict):
             continue
         rec = _normalize_item(
             item, tf, generated_at, path.name, params,
             scan_id=scan_id, scan_label=scan_label, engine=engine,
+            report_path=report_path,
         )
         if rec:
             out.append(rec)
@@ -354,6 +364,7 @@ def _html_signals_to_records(
     engine: str,
 ) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
+    report_path = _display_path(path)
     for table_id in table_ids:
         for row in _parse_table(text, table_id):
             item: dict[str, Any] = {}
@@ -364,6 +375,7 @@ def _html_signals_to_records(
             rec = _normalize_item(
                 item, tf, generated_at, path.name, params,
                 scan_id=scan_id, scan_label=scan_label, engine=engine,
+                report_path=report_path,
             )
             if rec:
                 out.append(rec)
@@ -496,15 +508,19 @@ def _dedupe_records(raw: list[dict[str, Any]]) -> list[dict[str, Any]]:
     by_key: dict[tuple[str, str, str, str], dict[str, Any]] = {}
     for rec in ordered:
         key = (rec.get("scan_id", "tarama1"), rec["tf"], rec["ticker"], rec["signal_time"])
+        src_name = str(rec.get("report_name") or "")
+        src_path = str(rec.get("report_path") or src_name)
         ex = by_key.get(key)
         if ex is None:
             new = dict(rec)
-            new["sources"] = [rec["report_name"]]
+            new["sources"] = [src_name]
+            new["source_links"] = [{"name": src_name, "path": src_path}]
             new["conflicts"] = []
             by_key[key] = new
             continue
-        if rec["report_name"] not in ex["sources"]:
-            ex["sources"].append(rec["report_name"])
+        if src_name not in ex["sources"]:
+            ex["sources"].append(src_name)
+            ex.setdefault("source_links", []).append({"name": src_name, "path": src_path})
         for fld in ("close", "sl"):
             a, b = ex.get(fld), rec.get(fld)
             if a is not None and b is not None and a != 0:
@@ -513,26 +529,28 @@ def _dedupe_records(raw: list[dict[str, Any]]) -> list[dict[str, Any]]:
                     if msg not in ex["conflicts"]:
                         ex["conflicts"].append(msg)
         if rec["kind"] == "signal" and ex["kind"] != "signal":
-            srcs, confs = ex["sources"], ex["conflicts"]
+            srcs, links, confs = ex["sources"], ex.get("source_links", []), ex["conflicts"]
             new = dict(rec)
             new["sources"] = srcs
+            new["source_links"] = links
             new["conflicts"] = confs
             by_key[key] = new
         elif rec["kind"] == ex["kind"]:
             for fld, val in rec.items():
-                if fld in ("sources", "conflicts"):
+                if fld in ("sources", "source_links", "conflicts"):
                     continue
                 if val is not None:
                     ex[fld] = val
         else:
             for fld, val in rec.items():
-                if fld in ("sources", "conflicts", "kind"):
+                if fld in ("sources", "source_links", "conflicts", "kind"):
                     continue
                 if ex.get(fld) is None and val is not None:
                     ex[fld] = val
     out = list(by_key.values())
     for r in out:
         r["conflicts"] = list(r.get("conflicts", []))
+        r["source_links"] = [dict(s) for s in r.get("source_links", [])]
     out.sort(key=lambda r: (_dt_key(r["signal_time"]), r["tf"], r["ticker"]))
     return out
 
@@ -620,6 +638,12 @@ def _fmt_ts_at(ctx: dict[str, Any], i: int) -> str:
 
 
 def _evaluate_one(rec: dict[str, Any], ctx: Optional[dict[str, Any]], data_error: Optional[str], cfg: dict[str, Any]) -> dict[str, Any]:
+    source_links = [dict(s) for s in rec.get("source_links", []) if isinstance(s, dict)]
+    if not source_links:
+        source_links = [
+            {"name": str(name), "path": str(name)}
+            for name in rec.get("sources", [])
+        ]
     out: dict[str, Any] = {
         "ticker": rec["ticker"], "tf": rec["tf"], "signal_time": rec["signal_time"], "kind": rec.get("kind", "recent"),
         "scan_id": rec.get("scan_id", "tarama1"),
@@ -637,6 +661,7 @@ def _evaluate_one(rec: dict[str, Any], ctx: Optional[dict[str, Any]], data_error
         "h1": None, "h3": None, "h5": None, "h10": None, "h20": None,
         "vol_ratio": _f(rec.get("vol_ratio")), "ref_rr": _f(rec.get("ref_rr")),
         "ref_high": _f(rec.get("ref_high")), "sources": list(rec.get("sources", [])),
+        "source_links": source_links,
         "note": "", "data_error": data_error, "bars_available": None,
         "data_start": None, "data_end": None,
     }
@@ -1498,6 +1523,8 @@ td.note-cell { text-align:left; white-space:normal; min-width:220px; max-width:4
 .flat { color:#b8c4d0; }
 .tick { font-weight:700; color:#dbeafe; text-decoration:none; border-bottom:1px dotted rgba(124,196,255,.45); }
 .tick:hover { color:#7cc4ff; border-bottom-color:#7cc4ff; }
+.src-link { color:#7cc4ff; text-decoration:none; border-bottom:1px dotted rgba(124,196,255,.45); }
+.src-link:hover { color:#b6ddff; border-bottom-color:#b6ddff; }
 .st { display:inline-block; border-radius:999px; padding:1px 8px; font-size:11px; font-weight:600; border:1px solid var(--line); }
 .st-ACIK { color:#9ecbff; background:rgba(78,161,255,.12); border-color:rgba(78,161,255,.35); }
 .st-SL { color:#ff9a92; background:rgba(248,81,73,.12); border-color:rgba(248,81,73,.35); }
@@ -1525,6 +1552,14 @@ def _ticker_link(ticker: str) -> str:
     return (
         f'<a class="tick" href="{TV_CHART_BASE}{_esc(code)}" target="_blank" '
         f'rel="noopener noreferrer">{_esc(code)}</a>'
+    )
+
+
+def _source_link(label: str, path: str) -> str:
+    href = _source_href(path or label)
+    return (
+        f'<a class="src-link" href="{_esc(href)}" target="_blank" '
+        f'rel="noopener noreferrer">{_esc(label or path)}</a>'
     )
 
 
@@ -1612,8 +1647,18 @@ _DASHBOARD_JS = r"""
     {key:'report_close', label:'Rapor Kapanış', type:'num', render:function(r){ return numCell(r.report_close, 2); }},
     {key:'eval_close', label:'Güncel Kapanış', type:'num', render:function(r){ return numCell(r.eval_close, 2); }},
     {key:'note', label:'Not', type:'text', render:function(r){ return '<td class="note-cell">' + esc(r.note || '—') + '</td>'; }},
-    {key:'sources', label:'Kaynak', type:'text', render:function(r){ return '<td class="note-cell">' + esc((r.sources || []).join(', ')) + '</td>'; },
-     sort:function(r){ return (r.sources || []).join(','); }}
+    {key:'sources', label:'Kaynak', type:'text', render:function(r){
+      var links = Array.isArray(r.source_links) ? r.source_links : [];
+      if (!links.length) {
+        links = (r.sources || []).map(function(n){ return {name:n, path:n}; });
+      }
+      if (!links.length) return '<td class="note-cell">—</td>';
+      return '<td class="note-cell">' + links.map(function(s){
+        var href = String(s.path || s.name || '');
+        var label = String(s.name || href);
+        return '<a class="src-link" href="' + esc(encodeURI(href)) + '" target="_blank" rel="noopener noreferrer">' + esc(label) + '</a>';
+      }).join(', ') + '</td>';
+    }, sort:function(r){ return (r.sources || []).join(','); }}
   ];
   function sortVal(c, r) {
     var v = c.sort ? c.sort(r) : r[c.key];
@@ -1960,13 +2005,15 @@ def build_dashboard(
     src_rows: list[list[str]] = []
     for s in sources:
         c = s.get("counts", {})
+        src_name = str(s.get("name") or "")
+        src_path = str(s.get("path") or src_name)
         src_rows.append([
             f'<span class="badge">{_esc(s.get("scan_label") or SCAN_LABELS.get(s.get("scan_id", "tarama1"), "Tarama 1"))}</span>',
-            f'<b>{_esc(s.get("name", ""))}</b>',
+            f'<b>{_source_link(src_name, src_path)}</b>',
             _esc(s.get("generated_at") or "—"),
             str(c.get("1d_signal", 0)), str(c.get("1h_signal", 0)),
             _esc(s.get("parse_mode") or "—"),
-            _esc(s.get("path") or ""),
+            _source_link(src_path, src_path) if src_path else "—",
         ])
     src_table = _static_table(
         ["Tarama", "Rapor", "Üretim", "1d güncel sinyal", "1h güncel sinyal", "Mod", "Yol"],
