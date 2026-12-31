@@ -77,6 +77,7 @@ _HERE = Path(__file__).resolve().parent
 if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
 
+import BistLinks  # noqa: E402  (BIST → Investing.com grafik bağlantıları)
 import Tarama  # noqa: E402  (birleşik tarama motoru + profiller)
 
 EXCHANGE_TZ = Tarama.EXCHANGE_TZ
@@ -223,12 +224,15 @@ _SIGNAL_TABLE_FIELDS: dict[str, str] = {
     "SL (ZZBG Dip)": "sl",
     "Ref Tepe": "ref_high",
     "Ref R:R": "ref_rr",
+    "Tepe Aşım %": "ext_pct",
+    "Geri Çekilme (bar)": "pullback_age",
     "SL Mesafe %": "risk_pct",
     "MOST Mesafe %": "dist_most_pct",
     "Bar": "bars",
 }
 _FLOAT_FIELDS: tuple[str, ...] = (
-    "close", "sl", "ref_high", "ref_rr", "vol_ratio", "risk_pct", "most", "exmov", "dist_most_pct", "bars",
+    "close", "sl", "ref_high", "ref_rr", "vol_ratio", "risk_pct", "ext_pct", "pullback_age",
+    "most", "exmov", "dist_most_pct", "bars",
 )
 
 
@@ -606,7 +610,9 @@ def _build_context(df: pd.DataFrame, tf: str, cfg: dict[str, Any]) -> dict[str, 
         .to_numpy(dtype=np.float64)
     )
     vol_ok = (volume > vol_sma) if bool(cfg["USE_VOL_FILTER"]) else np.ones(n, dtype=bool)
-    signal_entry, bos_active = Tarama.compute_signal_state(close, last_high, cross_up)
+    signal_entry, bos_active, bos_age_arr, pullback_age_arr = Tarama.compute_signal_state(
+        close, last_high, cross_up, cross_down
+    )
 
     idx_str = [Tarama._format_ts(ts, tf) for ts in df.index]
     idx_map: dict[str, int] = {}
@@ -617,6 +623,7 @@ def _build_context(df: pd.DataFrame, tf: str, cfg: dict[str, Any]) -> dict[str, 
         "exmov": exmov, "most": most, "cross_up": cross_up, "cross_down": cross_down,
         "last_high": last_high, "last_low": last_low, "vol_sma": vol_sma, "vol_ok": vol_ok,
         "signal_entry": signal_entry, "bos_active": bos_active,
+        "bos_age": bos_age_arr, "pullback_age": pullback_age_arr,
         "idx_str": idx_str, "idx_map": idx_map,
     }
 
@@ -729,7 +736,17 @@ def _evaluate_one(rec: dict[str, Any], ctx: Optional[dict[str, Any]], data_error
         float(params["MIN_RR"]), float(params["MIN_RISK_PCT"]) / 100.0,
     )
     risk_close = ((close_j - sl_j) / close_j * 100.0) if (sl_j is not None and close_j > 0) else None
-    signal_valid_now = bool(ctx["signal_entry"][j] and ctx["vol_ok"][j] and levels_ok_close)
+    ext_close = ((close_j / ref_j - 1.0) * 100.0) if (ref_j is not None and ref_j > 0 and close_j > 0) else None
+    pb_age_j = int(ctx["pullback_age"][j])
+    max_pullback = int(params.get("MAX_PULLBACK_BARS", 50))
+    max_ext = float(params.get("MAX_EXT_PCT", 8.0))
+    max_risk = float(params.get("MAX_RISK_PCT", 12.0))
+    ext_ok = ext_close is not None and ext_close <= max_ext + 1e-9
+    risk_ok = risk_close is not None and risk_close <= max_risk + 1e-9
+    pb_ok = (not bool(params.get("USE_PULLBACK_RULE", True))) or (0 <= pb_age_j <= max_pullback)
+    signal_valid_now = bool(
+        ctx["signal_entry"][j] and ctx["vol_ok"][j] and levels_ok_close and ext_ok and risk_ok and pb_ok
+    )
 
     out.update({
         "eval_close": close_j, "eval_sl": sl_j, "eval_ref_high": ref_j,
@@ -759,6 +776,12 @@ def _evaluate_one(rec: dict[str, Any], ctx: Optional[dict[str, Any]], data_error
             reason.append("signal_entry yok")
         if not bool(ctx["vol_ok"][j]):
             reason.append("hacim filtresi")
+        if not pb_ok:
+            reason.append(f"geri çekilme yaşı {pb_age_j} (≤{max_pullback} değil)")
+        if not ext_ok:
+            reason.append(f"tepe aşımı %{ext_close:.2f} (≤%{max_ext:g} değil)" if ext_close is not None else "tepe aşımı yok")
+        if not risk_ok:
+            reason.append(f"SL riski %{risk_close:.2f} (≤%{max_risk:g} değil)" if risk_close is not None else "SL riski yok")
         if not levels_ok_close:
             reason.append("seviye/risk şartı")
         notes.append("Güncel seride sinyal doğrulanamadı (" + ", ".join(reason) + ")")
@@ -1592,13 +1615,11 @@ footer { color:var(--muted); font-size:12px; margin-top:28px; }
 @media (max-width:700px) { .wrap { padding:18px 10px 40px; } h1 { font-size:21px; } .count { margin-left:0; } .card .v { font-size:23px; } }
 """
 
-TV_CHART_BASE = "https://tr.tradingview.com/chart/?symbol=BIST%3A"
-
-
 def _ticker_link(ticker: str) -> str:
     code = _short_ticker(ticker)
+    href = BistLinks.investing_chart_url(code)
     return (
-        f'<a class="tick" href="{TV_CHART_BASE}{_esc(code)}" target="_blank" '
+        f'<a class="tick" href="{_esc(href)}" target="_blank" '
         f'rel="noopener noreferrer">{_esc(code)}</a>'
     )
 
@@ -1734,7 +1755,6 @@ _DASHBOARD_JS = r"""
   syncTheme();
   var D = window.__SONUC__ || {};
   var recs = D.records || [];
-  var tvBase = 'https://tr.tradingview.com/chart/?symbol=BIST%3A';
   var statusLabels = {ACIK:'Açık', SL:'SL', MOST_DOWN:'MOST Aşağı', BEKLIYOR:'Bekliyor', GECERSIZ:'Geçersiz', VERI_YOK:'Veri yok'};
   function esc(s) {
     return String(s === null || s === undefined ? '' : s)
@@ -1757,7 +1777,8 @@ _DASHBOARD_JS = r"""
   }
   var COLS = [
     {key:'ticker', label:'Hisse', type:'text', render:function(r){
-      return '<td><a class="tick" href="' + tvBase + encodeURIComponent(r.ticker) + '" target="_blank" rel="noopener noreferrer">' + esc(r.ticker) + '</a></td>';
+      var url = r.chart_url || ('https://tr.investing.com/search/?q=' + encodeURIComponent(r.ticker));
+      return '<td><a class="tick" href="' + esc(url) + '" target="_blank" rel="noopener noreferrer">' + esc(r.ticker) + '</a></td>';
     }},
     {key:'scan_label', label:'Tarama', type:'text', render:function(r){
       return '<td><span class="badge">' + esc(r.scan_label || 'Tarama 1') + '</span></td>';
@@ -2166,13 +2187,21 @@ def build_dashboard(
         f'<span class="pill">Tarama 2 · ZZBG 1h <b>D{int(z2_1h["depth"])}/Dev{float(z2_1h["deviation_ticks"]):g}/B{int(z2_1h["backstep"])}</b></span>',
         f'<span class="pill">MOST <b>EMA({int(c1["MOST_PERIOD"])}, %{float(c1["MOST_PERCENT"]):g})</b></span>',
         f'<span class="pill">Hacim <b>SMA({int(c1["VOL_MA_PERIOD"])}) üstü</b></span>',
+        f'<span class="pill">Geri Çekilme <b>≤ {int(c1.get("MAX_PULLBACK_BARS", 50))} bar</b></span>',
+        f'<span class="pill">Tepe Aşım <b>≤ %{float(c1.get("MAX_EXT_PCT", 8.0)):g}</b></span>',
+        f'<span class="pill">Risk <b>≤ %{float(c1.get("MAX_RISK_PCT", 12.0)):g}</b></span>',
         f'<span class="pill">Min Risk <b>%{float(c1["MIN_RISK_PCT"]):g}</b></span>',
-        '<span class="pill">Giriş <b>sonraki bar açılışı</b></span>',
+        '<span class="pill">Giriş <b>tepe onayı → MOST aşağı → MOST yukarı kesişimi</b></span>',
+        '<span class="pill">Emir <b>sonraki bar açılışı</b></span>',
         '<span class="pill">Çıkış <b>Close &lt; SL veya MOST aşağı kesişimi</b></span>',
         '<span class="pill ok">Maliyet modeli yok</span>',
     ])
     overall_cards = _cards_html(records)
 
+    payload_records = [
+        dict(r, chart_url=BistLinks.investing_chart_url(r.get("ticker", "")))
+        for r in records
+    ]
     payload = {
         "generated_at": generated_at,
         "params": {
@@ -2180,6 +2209,10 @@ def build_dashboard(
             "MOST_PERCENT": cfg["MOST_PERCENT"], "USE_VOL_FILTER": cfg["USE_VOL_FILTER"],
             "VOL_MA_PERIOD": cfg["VOL_MA_PERIOD"], "MIN_RR": cfg["MIN_RR"],
             "MIN_RISK_PCT": cfg["MIN_RISK_PCT"],
+            "USE_PULLBACK_RULE": cfg.get("USE_PULLBACK_RULE", True),
+            "MAX_PULLBACK_BARS": cfg.get("MAX_PULLBACK_BARS", 50),
+            "MAX_EXT_PCT": cfg.get("MAX_EXT_PCT", 8.0),
+            "MAX_RISK_PCT": cfg.get("MAX_RISK_PCT", 12.0),
         },
         "scanners": {
             sid: {
@@ -2192,7 +2225,7 @@ def build_dashboard(
         },
         "summary": summary,
         "sources": sources,
-        "records": records,
+        "records": payload_records,
     }
     payload_json = json.dumps(payload, ensure_ascii=False, allow_nan=False, separators=(",", ":")).replace("</", "<\\/")
 
@@ -2225,7 +2258,9 @@ def build_dashboard(
     <b>Tarama 1</b> klasik ZigZag %4 + MOST EMA(8, %1.5), <b>Tarama 2</b> ZZBG (1d D9/Dev60/B9, 1h D27/Dev135/B4) + MOST EMA(8, %1.5)
     kurallarıyla değerlendirilir. Aynı sinyal aynı taramada birden çok raporda geçiyorsa tekilleştirilir; Tarama 1 ve Tarama 2 kayıtları
     ayrı tutulur. Her hisse için yfinance'ten taze düzeltilmiş (auto_adjust) veri indirilir. Sinyal barı ve seviyeler (SL, referans tepe,
-    MOST) raporun tarayıcı motoruyla güncel seride yeniden hesaplanır; rapor değeriyle fark varsa Not sütununda gösterilir. Strateji sonucu backtest ile aynı
+    MOST) raporun tarayıcı motoruyla güncel seride yeniden hesaplanır; rapor değeriyle fark varsa Not sütununda gösterilir. Strateji girişi: onaylı tepenin
+    yukarı kırılması (tepe onayı) → MOST aşağı kesişimi (geri çekilme) → MOST yukarı kesişimi ve sinyal barı kapanışının onaylı tepenin üzerinde olması;
+    ek filtreler geri çekilme yaşı ≤ 50 bar, tepe aşımı ≤ %8 ve SL riski ≤ %12. Strateji sonucu backtest ile aynı
     kuralları kullanır: giriş sinyalden sonraki barın açılışından; çıkış Close &lt; SL ise o bar kapanışından (SL), MOST aşağı
     kesişiminde o bar kapanışından (MOST Aşağı). Sabit kâr hedefi ve maliyet yoktur. Kapanmayan pozisyon son kapanmış barın
     kapanışıyla <b>Açık</b> olarak işaretlenir. Ufuk getirileri giriş barından itibaren +1/+3/+5/+10/+20 bar (1h'de +24 bar)

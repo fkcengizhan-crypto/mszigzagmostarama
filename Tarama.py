@@ -14,12 +14,15 @@ MIN_BARS=60, AUTO_ADJUST=True.
 
 Sinyal tanımı (backtest ile birebir aynıdır)
 --------------------------------------------
-1) Kırılım (BOS): Close, onaylı ZigZag/ZZBG tepesini (last_high) yukarı keser.
-2) Kırılım aktifken gelen İLK yeni MOST yukarı kesişimi (exmov > most) giriş
-   sinyalidir.
-3) Hacim filtresi: sinyal barında Volume > SMA(Volume, 20).
-4) Seviye kontrolü: onaylı dip (last_low) mevcut ve girişe göre en az %0.1
-   uzakta (MIN_RISK_PCT) olmalı.
+1) Yeni tepe onayı: Close, onaylı ZigZag/ZZBG tepesini (last_high) yukarı keser
+   ve kırılım aktif olur.
+2) MOST aşağı kesmesi beklenir (exmov < most; geri çekilme başlar).
+3) Geri çekilme sonrası MOST yukarı kesişimi (exmov > most) ve sinyal barı
+   kapanışının yine onaylı tepenin (last_high) üzerinde olması giriş sinyalidir.
+4) Hacim filtresi: sinyal barında Volume > SMA(Volume, 20).
+5) Filtreler: geri çekilme en fazla MAX_PULLBACK_BARS (50) bar; kapanış onaylı
+   tepeyi en fazla MAX_EXT_PCT (%8) aşmış; onaylı dip (last_low) girişin altında
+   ve risk en fazla MAX_RISK_PCT (%12), en az MIN_RISK_PCT (%0.1) olmalı.
 Tüm indikatörler nedenseldir; yalnızca kapanmış barlar kullanılır
 (kapanmamış son bar düşürülür).
 
@@ -90,6 +93,11 @@ except Exception:
     pass
 
 _HERE = Path(__file__).resolve().parent
+if str(_HERE) not in sys.path:
+    sys.path.insert(0, str(_HERE))
+
+import BistLinks  # noqa: E402
+
 EXCHANGE_TZ = "Europe/Istanbul"
 REQUIRED_COLUMNS: tuple[str, ...] = ("Open", "High", "Low", "Close", "Volume")
 INTRADAY_FALLBACK_PERIODS: tuple[str, ...] = ("1y", "6mo", "3mo")
@@ -110,6 +118,10 @@ COMMON_CFG: dict[str, Any] = {
     "VOL_MA_PERIOD": 20,
     "MIN_RR": 0.0,
     "MIN_RISK_PCT": 0.1,
+    "USE_PULLBACK_RULE": True,
+    "MAX_PULLBACK_BARS": 50,
+    "MAX_EXT_PCT": 8.0,
+    "MAX_RISK_PCT": 12.0,
     "MIN_BARS": 60,
     "AUTO_ADJUST": True,
     "CHUNK_SIZE": 80,
@@ -922,28 +934,64 @@ def compute_zigzag(
 
 
 def compute_signal_state(
-    close: np.ndarray, last_high: np.ndarray, cross_up: np.ndarray
-) -> tuple[np.ndarray, np.ndarray]:
-    """Kırılım (BOS) + ilk yeni MOST yukarı kesişimi durum makinesi."""
+    close: np.ndarray,
+    last_high: np.ndarray,
+    cross_up: np.ndarray,
+    cross_down: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Yeni tepe onayı → MOST aşağı kesişimi → MOST yukarı kesişimi durum makinesi.
+
+    Dönüş:
+      signal_entry : giriş sinyali (MOST yukarı kesişimi + close > last_high)
+      armed_active : tepe onayı aktif ve sinyal henüz üretilmemiş (izleme)
+      armed_age    : tepe onayından (close > last_high ilk bar) bu yana geçen bar
+      pullback_age : MOST aşağı kesişiminden bu yana geçen bar; geri çekilme yoksa -1
+    """
     close = np.asarray(close, dtype=np.float64)
     last_high = np.asarray(last_high, dtype=np.float64)
     cross_up = np.asarray(cross_up, dtype=bool)
+    cross_down = np.asarray(cross_down, dtype=bool)
     n = close.shape[0]
     signal_entry = np.zeros(n, dtype=bool)
-    bos_active = np.zeros(n, dtype=bool)
-    bos = False
+    armed_active = np.zeros(n, dtype=bool)
+    armed_age = np.full(n, -1, dtype=np.int64)
+    pullback_age = np.full(n, -1, dtype=np.int64)
+    armed = False
+    pulled = False
     above_prev = False
+    a = -1
+    pb = -1
     for i in range(n):
-        if bos and bool(cross_up[i]):
-            signal_entry[i] = True
-            bos = False
         lh = last_high[i]
         above = (not np.isnan(lh)) and (close[i] > lh)
-        if above and not above_prev:
-            bos = True
+        if not armed:
+            if above and not above_prev:
+                armed = True
+                pulled = False
+                a = 0
+                pb = -1
+        else:
+            a += 1
+            if cross_down[i] and not pulled:
+                pulled = True
+                pb = 0
+            elif pulled:
+                pb += 1
+            if pulled and bool(cross_up[i]) and above:
+                signal_entry[i] = True
+                armed_age[i] = a
+                pullback_age[i] = pb
+                armed = False
+                pulled = False
+                a = -1
+                pb = -1
+        if armed:
+            armed_active[i] = True
+            armed_age[i] = a
+            if pulled:
+                pullback_age[i] = pb
         above_prev = above
-        bos_active[i] = bos
-    return signal_entry, bos_active
+    return signal_entry, armed_active, armed_age, pullback_age
 
 
 def _levels_valid(
@@ -999,13 +1047,41 @@ def evaluate_ticker(
         .to_numpy(dtype=np.float64)
     )
     vol_ok_arr = (volume > vol_sma) if bool(cfg["USE_VOL_FILTER"]) else np.ones(n, dtype=bool)
-    signal_entry, bos_active = compute_signal_state(close, last_high, cross_up)
+    cross_down = np.zeros(n, dtype=bool)
+    if n > 1:
+        cross_down[1:] = (exmov[1:] < most[1:]) & (exmov[:-1] >= most[:-1])
+    signal_entry, bos_active, bos_age_arr, pullback_age_arr = compute_signal_state(
+        close, last_high, cross_up, cross_down
+    )
 
     min_rr = float(cfg["MIN_RR"])
     min_risk_frac = float(cfg["MIN_RISK_PCT"]) / 100.0
+    use_pullback_rule = bool(cfg.get("USE_PULLBACK_RULE", True))
+    max_pullback = int(cfg.get("MAX_PULLBACK_BARS", 50))
+    max_ext = float(cfg.get("MAX_EXT_PCT", 8.0))
+    max_risk = float(cfg.get("MAX_RISK_PCT", 12.0))
+
+    def entry_filters_ok(i: int) -> bool:
+        lh_i = last_high[i]
+        ll_i = last_low[i]
+        if not (np.isfinite(lh_i) and lh_i > 0.0 and np.isfinite(ll_i) and close[i] > 0.0):
+            return False
+        if use_pullback_rule:
+            pb_i = int(pullback_age_arr[i])
+            if pb_i < 0 or pb_i > max_pullback:
+                return False
+        ext_i = (close[i] / lh_i - 1.0) * 100.0
+        if ext_i > max_ext + 1e-9:
+            return False
+        risk_i = (close[i] - ll_i) / close[i] * 100.0
+        if risk_i > max_risk + 1e-9:
+            return False
+        return True
 
     def valid_signal_at(i: int) -> tuple[bool, float]:
         if not bool(signal_entry[i] and vol_ok_arr[i]):
+            return False, float("nan")
+        if not entry_filters_ok(i):
             return False, float("nan")
         return _levels_valid(close[i], last_low[i], last_high[i], min_rr, min_risk_frac)
 
@@ -1015,6 +1091,10 @@ def evaluate_ticker(
     risk_pct = (
         float((close[i] - last_low[i]) / close[i] * 100.0)
         if np.isfinite(last_low[i]) and close[i] > 0 else float("nan")
+    )
+    ext_pct = (
+        float((close[i] / last_high[i] - 1.0) * 100.0)
+        if np.isfinite(last_high[i]) and last_high[i] > 0 and close[i] > 0 else float("nan")
     )
     dist_most = (
         float((close[i] / most[i] - 1.0) * 100.0)
@@ -1036,15 +1116,14 @@ def evaluate_ticker(
                 "ref_high": float(last_high[j]) if np.isfinite(last_high[j]) else None,
                 "ref_rr": float(rr_j) if np.isfinite(rr_j) else None,
                 "vol_ratio": float(volume[j] / vol_sma[j]) if np.isfinite(vol_sma[j]) and vol_sma[j] > 0 else None,
+                "pullback_age": int(pullback_age_arr[j]) if int(pullback_age_arr[j]) >= 0 else None,
+                "ext_pct": float((close[j] / last_high[j] - 1.0) * 100.0)
+                if np.isfinite(last_high[j]) and last_high[j] > 0 else None,
             })
 
     status = "SIGNAL" if now_valid else ("WATCH" if bool(bos_active[i]) else "NEUTRAL")
-    bos_age = 0
-    if bool(bos_active[i]):
-        j = i
-        while j > 0 and bool(bos_active[j - 1]):
-            bos_age += 1
-            j -= 1
+    bos_age = int(bos_age_arr[i]) if int(bos_age_arr[i]) >= 0 else 0
+    pb_age = int(pullback_age_arr[i]) if int(pullback_age_arr[i]) >= 0 else None
     row = {
         "ticker": ticker,
         "timeframe": tf,
@@ -1060,10 +1139,13 @@ def evaluate_ticker(
         "ref_high": float(last_high[i]) if np.isfinite(last_high[i]) else None,
         "ref_rr": float(now_rr) if np.isfinite(now_rr) else None,
         "risk_pct": risk_pct if np.isfinite(risk_pct) else None,
+        "ext_pct": ext_pct if np.isfinite(ext_pct) else None,
         "dist_most_pct": dist_most if np.isfinite(dist_most) else None,
         "bos_active": bool(bos_active[i]),
         "bos_age": int(bos_age),
+        "pullback_age": pb_age,
         "cross_up": bool(cross_up[i]),
+        "cross_down": bool(cross_down[i]),
         "signal_entry_raw": bool(signal_entry[i]),
         "vol_ok_now": bool(vol_ok_arr[i]),
         "bars": int(n),
@@ -1276,20 +1358,17 @@ def _table(headers: list[str], rows: list[list[Any]], table_id: str = "") -> str
     )
 
 
-TV_CHART_BASE: str = "https://tr.tradingview.com/chart/?symbol=BIST%3A"
-
-
 def _short_ticker(ticker: str) -> str:
     """Görüntüleme için borsa uzantısını (.IS) atar: 'FENER.IS' → 'FENER'."""
-    s = str(ticker).strip().upper()
-    return s[:-3] if s.endswith(".IS") else s
+    return BistLinks.short_ticker(ticker)
 
 
 def _ticker_link(ticker: str) -> str:
-    """Ticker kodunu TradingView BIST grafiğine bağlayan HTML linki üretir."""
+    """Ticker kodunu Investing.com BIST grafik sayfasına bağlayan HTML linki üretir."""
     code = _short_ticker(ticker)
+    href = BistLinks.investing_chart_url(code)
     return (
-        f'<a class="tick" href="{TV_CHART_BASE}{_esc(code)}" target="_blank" '
+        f'<a class="tick" href="{_esc(href)}" target="_blank" '
         f'rel="noopener noreferrer">{_esc(code)}</a>'
     )
 
@@ -1335,12 +1414,13 @@ def _render_tf_tab(
             _num(r["exmov"], 2),
             _num(r["sl"], 2),
             _num(r["ref_high"], 2),
-            _num(r["ref_rr"], 2),
+            _num(r["ext_pct"], 2, "%"),
+            _num(r.get("pullback_age"), 0),
             _num(r["risk_pct"], 2, "%"),
             _num(r["dist_most_pct"], 2, "%"),
             _num(r["bars"], 0),
         ])
-    sig_headers = ["Hisse", "Kapanış", "Sinyal Barı", "Hacim/SMA", "MOST", "Exmov", f"SL ({dip_label})", "Ref Tepe", "Ref R:R", "SL Mesafe %", "MOST Mesafe %", "Bar"]
+    sig_headers = ["Hisse", "Kapanış", "Sinyal Barı", "Hacim/SMA", "MOST", "Exmov", f"SL ({dip_label})", "Ref Tepe", "Tepe Aşım %", "Geri Çekilme (bar)", "SL Mesafe %", "MOST Mesafe %", "Bar"]
 
     recent_rows = []
     for x in recent_all:
@@ -1351,10 +1431,11 @@ def _render_tf_tab(
             _num(x["close"], 2),
             _num(x.get("sl"), 2),
             _num(x.get("ref_high"), 2),
-            _num(x.get("ref_rr"), 2),
+            _num(x.get("ext_pct"), 2, "%"),
+            _num(x.get("pullback_age"), 0),
             _num(x.get("vol_ratio"), 2, "x"),
         ])
-    recent_headers = ["Hisse", "Sinyal Zamanı", "Tazelik", "Sinyal Kapanışı", f"SL ({dip_label})", "Ref Tepe", "Ref R:R", "Hacim/SMA"]
+    recent_headers = ["Hisse", "Sinyal Zamanı", "Tazelik", "Sinyal Kapanışı", f"SL ({dip_label})", "Ref Tepe", "Tepe Aşım %", "Geri Çekilme (bar)", "Hacim/SMA"]
 
     watch_rows = []
     for r in watch:
@@ -1369,10 +1450,11 @@ def _render_tf_tab(
             _num(r["dist_most_pct"], 2, "%"),
             _num(r["vol_ratio"], 2, "x"),
             _num(r.get("bos_age"), 0),
+            _num(r.get("pullback_age"), 0),
             _esc(last_sig) if last_sig else "—",
             _num(r["bars"], 0),
         ])
-    watch_headers = ["Hisse", "Kapanış", "MOST", "Exmov", "MOST Mesafe %", "Hacim/SMA", "Kırılım Yaşı (bar)", "Son Sinyal", "Bar"]
+    watch_headers = ["Hisse", "Kapanış", "MOST", "Exmov", "MOST Mesafe %", "Hacim/SMA", "Kırılım Yaşı (bar)", "Geri Çekilme (bar)", "Son Sinyal", "Bar"]
 
     tf_label = "Günlük (1d)" if tf == "1d" else "Saatlik (1h)"
     recent_note = f"son {int(cfg['TIMEFRAMES'][tf].get('recent_bars', 10))} bar"
@@ -1395,8 +1477,8 @@ def _render_tf_tab(
       <p class="hint">Son {recent_note} içinde geçerli sinyal üretmiş tüm hisseler (güncel bar sinyali olmasa da).</p>
       {_table(recent_headers, recent_rows, f"recent-{scan_id}-{tf}")}
 
-      <h2>{tf_label} — İzleme Listesi (Kırılım Aktif, MOST Kesişimi Bekleniyor) <span class="badge muted">{len(watch)}</span></h2>
-      <p class="hint">Close onaylı {engine_label} tepesini yukarı kırdı; ilk yeni MOST yukarı kesişimi sinyali tetikleyecek. Kırılım yaşı küçük olanlar (üst satırlar) daha taze kırılımlardır.</p>
+      <h2>{tf_label} — İzleme Listesi (Kırılım Aktif, MOST Aşağı Kesmesi / Yukarı Kesişimi Bekleniyor) <span class="badge muted">{len(watch)}</span></h2>
+      <p class="hint">Close onaylı {engine_label} tepesini yukarı kırdı; MOST aşağı kesmesi (geri çekilme) sonrası yukarı kesişimi ve tepe üzeri kapanış sinyali tetikleyecek. Geri çekilme yaşı {max(int(cfg.get("MAX_PULLBACK_BARS", 50)), 0)} barı, tepe aşımı %{float(cfg.get("MAX_EXT_PCT", 8.0)):g}'yi, SL riski %{float(cfg.get("MAX_RISK_PCT", 12.0)):g}'yi aşan adaylar elenir.</p>
       {_table(watch_headers, watch_rows, f"watch-{scan_id}-{tf}")}
 
       <details class="fail-box">
@@ -1449,8 +1531,11 @@ def _scan_param_pills(cfg: dict[str, Any]) -> str:
     pills.extend([
         f'<span class="pill">MOST <b>EMA({int(cfg["MOST_PERIOD"])}, %{float(cfg["MOST_PERCENT"]):g})</b></span>',
         f'<span class="pill">Hacim <b>SMA({int(cfg["VOL_MA_PERIOD"])}) üstü</b></span>',
+        f'<span class="pill">Geri Çekilme <b>≤ {int(cfg.get("MAX_PULLBACK_BARS", 50))} bar</b></span>',
+        f'<span class="pill">Tepe Aşım <b>≤ %{float(cfg.get("MAX_EXT_PCT", 8.0)):g}</b></span>',
+        f'<span class="pill">Risk <b>≤ %{float(cfg.get("MAX_RISK_PCT", 12.0)):g}</b></span>',
         f'<span class="pill">Min Risk <b>%{float(cfg["MIN_RISK_PCT"]):g}</b></span>',
-        '<span class="pill ok">Giriş: kırılım + ilk yeni MOST yukarı kesişimi</span>',
+        '<span class="pill ok">Giriş: tepe onayı → MOST aşağı kesişimi → MOST yukarı kesişimi</span>',
     ])
     return "\n      ".join(pills)
 
@@ -1460,11 +1545,14 @@ def _rule_note(cfg: dict[str, Any]) -> str:
     engine_label = "ZZBG" if is_zzbg else "ZigZag"
     dip_label = "ZZBG Dip" if is_zzbg else "ZigZag Dip"
     return (
-        f"<b>Sinyal kuralı:</b> Close, onaylı {engine_label} tepesini (last_high) yukarı kırar → "
-        "kırılım aktif olur → bu durumdayken gelen <b>ilk yeni MOST yukarı kesişimi</b> giriş sinyalidir. "
-        f"Sinyal barında hacim SMA({int(cfg['VOL_MA_PERIOD'])}) üzerinde olmalı; onaylı {dip_label} (SL) "
-        f"girişin altında ve en az %{float(cfg['MIN_RISK_PCT']):g} uzakta olmalı. Sinyaller kapanmış bar "
-        "üzerinden üretilir; emir mantığında giriş bir sonraki barın açılışından yapılabilir."
+        f"<b>Sinyal kuralı:</b> Close, onaylı {engine_label} tepesini (last_high) yukarı kırar → tepe onaylanır. "
+        "MOST aşağı kesmesi (exmov &lt; most) beklenir; geri çekilme sonrası MOST yukarı kesişimi (exmov &gt; most) "
+        "ve sinyal barı kapanışının onaylı tepenin üzerinde olması giriş sinyalidir. "
+        f"Filtreler: geri çekilme en fazla {int(cfg.get('MAX_PULLBACK_BARS', 50))} bar; kapanış onaylı tepeyi en fazla "
+        f"%{float(cfg.get('MAX_EXT_PCT', 8.0)):g} aşmış; onaylı {dip_label} (SL) girişin altında, risk en fazla "
+        f"%{float(cfg.get('MAX_RISK_PCT', 12.0)):g} ve en az %{float(cfg['MIN_RISK_PCT']):g}. Sinyal barında hacim "
+        f"SMA({int(cfg['VOL_MA_PERIOD'])}) üzerinde olmalı. Sinyaller kapanmış bar üzerinden üretilir; emir mantığında "
+        "giriş bir sonraki barın açılışından yapılabilir."
     )
 
 
@@ -1487,6 +1575,9 @@ def _signal_details(
             "ref_rr": r.get("ref_rr"),
             "vol_ratio": r.get("vol_ratio"),
             "risk_pct": r.get("risk_pct"),
+            "ext_pct": r.get("ext_pct"),
+            "pullback_age": r.get("pullback_age"),
+            "bos_age": r.get("bos_age"),
             "most": r.get("most"),
             "exmov": r.get("exmov"),
             "bars": r.get("bars"),
@@ -1532,7 +1623,10 @@ def _build_scan_payload(
 
     payload_params: dict[str, Any] = {
         k: cfg[k]
-        for k in ("MOST_PERIOD", "MOST_PERCENT", "USE_VOL_FILTER", "VOL_MA_PERIOD", "MIN_RR", "MIN_RISK_PCT")
+        for k in (
+            "MOST_PERIOD", "MOST_PERCENT", "USE_VOL_FILTER", "VOL_MA_PERIOD", "MIN_RR", "MIN_RISK_PCT",
+            "USE_PULLBACK_RULE", "MAX_PULLBACK_BARS", "MAX_EXT_PCT", "MAX_RISK_PCT",
+        )
         if k in cfg
     }
     if is_zzbg:
@@ -1894,8 +1988,11 @@ def build_html_report(
     param_pills_list.extend([
         f'<span class="pill">MOST <b>EMA({int(c0["MOST_PERIOD"])}, %{float(c0["MOST_PERCENT"]):g})</b></span>',
         f'<span class="pill">Hacim <b>SMA({int(c0["VOL_MA_PERIOD"])}) üstü</b></span>',
+        f'<span class="pill">Geri Çekilme <b>≤ {int(c0.get("MAX_PULLBACK_BARS", 50))} bar</b></span>',
+        f'<span class="pill">Tepe Aşım <b>≤ %{float(c0.get("MAX_EXT_PCT", 8.0)):g}</b></span>',
+        f'<span class="pill">Risk <b>≤ %{float(c0.get("MAX_RISK_PCT", 12.0)):g}</b></span>',
         f'<span class="pill">Min Risk <b>%{float(c0["MIN_RISK_PCT"]):g}</b></span>',
-        '<span class="pill ok">Giriş: kırılım + ilk yeni MOST yukarı kesişimi</span>',
+        '<span class="pill ok">Giriş: tepe onayı → MOST aşağı kesişimi → MOST yukarı kesişimi</span>',
     ])
     param_pills = "\n    ".join(param_pills_list)
 
