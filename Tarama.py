@@ -16,10 +16,11 @@ Sinyal tanımı (backtest ile birebir aynıdır)
 1) Yeni tepe onayı: Close, onaylı ZigZag/ZZBG tepesini (last_high) yukarı keser
    ve kırılım aktif olur.
 2) MOST aşağı kesmesi beklenir (exmov < most; geri çekilme başlar).
-3) Geri çekilme sonrası MOST yukarı kesişimi (exmov > most) ve sinyal barı
-   kapanışının yine onaylı tepenin (last_high) üzerinde olması giriş sinyalidir.
+3) Geri çekilme sonrası MOST yukarı kesişimi (exmov > most) giriş sinyalidir;
+   sinyal barı kapanışının onaylı tepenin (last_high) üzerinde olması gerekmez.
 4) Hacim filtresi: sinyal barında Volume > SMA(Volume, 20).
-5) SL seviyesi onaylı diptir (last_low) ve girişin (sinyal barı kapanışı)
+5) SL seviyesi, onaylı tepeyi (last_high) oluşturan yükselişin onaylı dibidir
+   (tepe onayı anında eşleşen last_low) ve girişin (sinyal barı kapanışı)
    altında olmalıdır. Başka eleme filtresi yoktur; giriş sinyal barı
    kapanışından yapılır.
 Tüm indikatörler nedenseldir; yalnızca kapanmış barlar kullanılır
@@ -706,11 +707,13 @@ def compute_zigzag_zzbg(
     backstep: int,
     tick_sizes: Optional[np.ndarray] = None,
     extrema: Optional[tuple[np.ndarray, np.ndarray]] = None,
-) -> tuple[np.ndarray, np.ndarray]:
-    """ZZBG onaylı pivot serileri: (last_high, last_low).
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """ZZBG onaylı pivot serileri: (last_high, last_low, paired_low).
 
-    Pine v6 ZZBG portu; yalnızca kapanmış bar verisi kullanılır, Deviation
-    tick cinsindendir ve BIST fiyat kademeleriyle çarpılır.
+    paired_low[i], last_high[i] tepe onayıyla eşleşen ve o tepeyi oluşturan
+    yükselişin başladığı onaylı diptir. Pine v6 ZZBG portu; yalnızca kapanmış
+    bar verisi kullanılır, Deviation tick cinsindendir ve BIST fiyat
+    kademeleriyle çarpılır.
     """
     high = np.asarray(high, dtype=np.float64)
     low = np.asarray(low, dtype=np.float64)
@@ -734,6 +737,7 @@ def compute_zigzag_zzbg(
 
     last_high = np.full(n, np.nan, dtype=np.float64)
     last_low = np.full(n, np.nan, dtype=np.float64)
+    paired_low = np.full(n, np.nan, dtype=np.float64)
     max_lookback = 4900
     lw = 1
     hg = 1
@@ -745,6 +749,7 @@ def compute_zigzag_zzbg(
     prev_lowing: Optional[bool] = None
     cur_high = float("nan")
     cur_low = float("nan")
+    cur_pair_low = float("nan")
 
     for i in range(n):
         lw += 1
@@ -816,6 +821,7 @@ def compute_zigzag_zzbg(
                 k = i - off
                 if 0 <= k < n:
                     cur_high = high[k]
+                    cur_pair_low = cur_low
             else:
                 off = min(lw, max_lookback)
                 k = i - off
@@ -824,11 +830,12 @@ def compute_zigzag_zzbg(
 
         last_high[i] = cur_high
         last_low[i] = cur_low
+        paired_low[i] = cur_pair_low
         prev_highing = highing
         prev_lowing = lowing
         down_prev = down_now
 
-    return last_high, last_low
+    return last_high, last_low, paired_low
 
 
 def compute_most(close: np.ndarray, period: int, percent: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -863,8 +870,12 @@ def compute_most(close: np.ndarray, period: int, percent: float) -> tuple[np.nda
 
 def compute_zigzag(
     high: np.ndarray, low: np.ndarray, dev_pct: float
-) -> tuple[np.ndarray, np.ndarray]:
-    """Parametrik yüzde ZigZag (repaint yok): onaylı last_high, last_low."""
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Parametrik yüzde ZigZag (repaint yok): onaylı last_high, last_low, paired_low.
+
+    paired_low[i], last_high[i] tepe onayıyla eşleşen ve o tepeyi oluşturan
+    yükselişin başladığı onaylı diptir.
+    """
     high = np.asarray(high, dtype=np.float64)
     low = np.asarray(low, dtype=np.float64)
     n = high.shape[0]
@@ -873,16 +884,19 @@ def compute_zigzag(
         raise ValueError("ZIGZAG_DEV 0-100 arasında olmalı.")
     last_high = np.full(n, np.nan, dtype=np.float64)
     last_low = np.full(n, np.nan, dtype=np.float64)
+    paired_low = np.full(n, np.nan, dtype=np.float64)
     direction = 0
     cand_high = np.nan
     cand_low = np.nan
     lh = np.nan
     ll = np.nan
+    cur_pair_low = np.nan
     for i in range(n):
         h = high[i]
         l = low[i]
         if np.isnan(h) or np.isnan(l):
             last_high[i], last_low[i] = lh, ll
+            paired_low[i] = cur_pair_low
             continue
         if direction == 0:
             if np.isnan(cand_high):
@@ -901,6 +915,7 @@ def compute_zigzag(
                     hit_high = False
             if hit_high:
                 lh = cand_high
+                cur_pair_low = ll
                 direction = -1
                 cand_low = l
             elif hit_low:
@@ -912,6 +927,7 @@ def compute_zigzag(
                 cand_high = h
             if l <= cand_high * (1.0 - frac):
                 lh = cand_high
+                cur_pair_low = ll
                 direction = -1
                 cand_low = l
         else:
@@ -922,7 +938,8 @@ def compute_zigzag(
                 direction = 1
                 cand_high = h
         last_high[i], last_low[i] = lh, ll
-    return last_high, last_low
+        paired_low[i] = cur_pair_low
+    return last_high, last_low, paired_low
 
 
 def compute_signal_state(
@@ -934,7 +951,7 @@ def compute_signal_state(
     """Yeni tepe onayı → MOST aşağı kesişimi → MOST yukarı kesişimi durum makinesi.
 
     Dönüş:
-      signal_entry : giriş sinyali (MOST yukarı kesişimi + close > last_high)
+      signal_entry : giriş sinyali (geri çekilme sonrası MOST yukarı kesişimi)
       armed_active : tepe onayı aktif ve sinyal henüz üretilmemiş (izleme)
       armed_age    : tepe onayından (close > last_high ilk bar) bu yana geçen bar
       pullback_age : MOST aşağı kesişiminden bu yana geçen bar; geri çekilme yoksa -1
@@ -969,7 +986,7 @@ def compute_signal_state(
                 pb = 0
             elif pulled:
                 pb += 1
-            if pulled and bool(cross_up[i]) and above:
+            if pulled and bool(cross_up[i]):
                 signal_entry[i] = True
                 armed_age[i] = a
                 pullback_age[i] = pb
@@ -1002,12 +1019,12 @@ def evaluate_ticker(
     engine = str(cfg.get("ENGINE", "classic_pct")).lower()
     if engine == "zzbg":
         zp = cfg["ZZBG_PARAMS"][tf]
-        last_high, last_low = compute_zigzag_zzbg(
+        last_high, _last_low, paired_low = compute_zigzag_zzbg(
             high, low, close,
             int(zp["depth"]), float(zp["deviation_ticks"]), int(zp["backstep"]),
         )
     elif engine == "classic_pct":
-        last_high, last_low = compute_zigzag(high, low, float(cfg["ZIGZAG_DEV"]))
+        last_high, _last_low, paired_low = compute_zigzag(high, low, float(cfg["ZIGZAG_DEV"]))
     else:
         raise ValueError(f"Bilinmeyen ENGINE: {engine}")
 
@@ -1029,8 +1046,9 @@ def evaluate_ticker(
     def valid_signal_at(i: int) -> tuple[bool, float]:
         if not bool(signal_entry[i] and vol_ok_arr[i]):
             return False, float("nan")
-        # Yapısal SL şartı: onaylı dip mevcut ve girişin (sinyal kapanışı) altında.
-        ll_i = last_low[i]
+        # Yapısal SL şartı: tepeyi oluşturan yükselişin onaylı dibi mevcut ve
+        # girişin (sinyal kapanışı) altında olmalı.
+        ll_i = paired_low[i]
         if not (np.isfinite(ll_i) and np.isfinite(close[i]) and close[i] > 0.0 and ll_i < close[i]):
             return False, float("nan")
         lh_i = last_high[i]
@@ -1041,8 +1059,8 @@ def evaluate_ticker(
     now_valid, now_rr = valid_signal_at(i)
     vol_ratio = float(volume[i] / vol_sma[i]) if (np.isfinite(vol_sma[i]) and vol_sma[i] > 0) else float("nan")
     risk_pct = (
-        float((close[i] - last_low[i]) / close[i] * 100.0)
-        if np.isfinite(last_low[i]) and close[i] > 0 else float("nan")
+        float((close[i] - paired_low[i]) / close[i] * 100.0)
+        if np.isfinite(paired_low[i]) and close[i] > 0 else float("nan")
     )
     ext_pct = (
         float((close[i] / last_high[i] - 1.0) * 100.0)
@@ -1064,7 +1082,7 @@ def evaluate_ticker(
                 "signal_time": _format_ts(df.index[j], tf),
                 "bars_ago": int(n - 1 - j),
                 "close": float(close[j]),
-                "sl": float(last_low[j]) if np.isfinite(last_low[j]) else None,
+                "sl": float(paired_low[j]) if np.isfinite(paired_low[j]) else None,
                 "ref_high": float(last_high[j]) if np.isfinite(last_high[j]) else None,
                 "ref_rr": float(rr_j) if np.isfinite(rr_j) else None,
                 "vol_ratio": float(volume[j] / vol_sma[j]) if np.isfinite(vol_sma[j]) and vol_sma[j] > 0 else None,
@@ -1087,7 +1105,7 @@ def evaluate_ticker(
         "vol_ratio": vol_ratio if np.isfinite(vol_ratio) else None,
         "exmov": float(exmov[i]) if np.isfinite(exmov[i]) else None,
         "most": float(most[i]) if np.isfinite(most[i]) else None,
-        "sl": float(last_low[i]) if np.isfinite(last_low[i]) else None,
+        "sl": float(paired_low[i]) if np.isfinite(paired_low[i]) else None,
         "ref_high": float(last_high[i]) if np.isfinite(last_high[i]) else None,
         "ref_rr": float(now_rr) if np.isfinite(now_rr) else None,
         "risk_pct": risk_pct if np.isfinite(risk_pct) else None,
@@ -1430,7 +1448,7 @@ def _render_tf_tab(
       {_table(recent_headers, recent_rows, f"recent-{scan_id}-{tf}")}
 
       <h2>{tf_label} — İzleme Listesi (Kırılım Aktif, MOST Aşağı Kesmesi / Yukarı Kesişimi Bekleniyor) <span class="badge muted">{len(watch)}</span></h2>
-      <p class="hint">Close onaylı {engine_label} tepesini yukarı kırdı; MOST aşağı kesmesi (geri çekilme) sonrası yukarı kesişimi ve tepe üzeri kapanış sinyali tetikleyecek. Sinyal barında hacim SMA({int(cfg['VOL_MA_PERIOD'])}) üzerinde olmalı; başka eleme filtresi yoktur.</p>
+      <p class="hint">Close onaylı {engine_label} tepesini yukarı kırdı; MOST aşağı kesmesi (geri çekilme) sonrası MOST yukarı kesişimi giriş sinyalini tetikler (kapanışın tepe üzerinde olması gerekmez). Sinyal barında hacim SMA({int(cfg['VOL_MA_PERIOD'])}) üzerinde olmalı; başka eleme filtresi yoktur.</p>
       {_table(watch_headers, watch_rows, f"watch-{scan_id}-{tf}")}
 
       <details class="fail-box">
@@ -1495,8 +1513,9 @@ def _rule_note(cfg: dict[str, Any]) -> str:
     return (
         f"<b>Sinyal kuralı:</b> Close, onaylı {engine_label} tepesini (last_high) yukarı kırar → tepe onaylanır. "
         "MOST aşağı kesmesi (exmov &lt; most) beklenir; geri çekilme sonrası MOST yukarı kesişimi (exmov &gt; most) "
-        "ve sinyal barı kapanışının onaylı tepenin üzerinde olması giriş sinyalidir. Sinyal barında hacim "
-        f"SMA({int(cfg['VOL_MA_PERIOD'])}) üzerinde olmalı. Onaylı {dip_label} (SL) girişin altında olmalıdır; "
+        "giriş sinyalidir; sinyal barı kapanışının onaylı tepenin üzerinde olması gerekmez. Sinyal barında hacim "
+        f"SMA({int(cfg['VOL_MA_PERIOD'])}) üzerinde olmalı. SL, onaylı tepeyi oluşturan yükselişin dibidir "
+        f"(tepe onayıyla eşleşen {dip_label}) ve girişin altında olmalıdır; "
         "ek eleme filtresi (geri çekilme yaşı, tepe aşımı, risk sınırı, min bar) yoktur. "
         "Giriş sinyal barı kapanışından yapılır."
     )

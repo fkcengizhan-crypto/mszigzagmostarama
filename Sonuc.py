@@ -27,7 +27,8 @@ Değerlendirme
   (close); çıkış Close < SL ise o bar kapanışından (SL), ya da MOST aşağı
   kesişiminde o bar kapanışından (MOST_DOWN). Geri çekilme yaşı, tepe aşımı,
   risk sınırı ve min bar filtresi yoktur; tek eleme hacim filtresi (SMA 20
-  üstü) ve yapısal SL şartıdır (onaylı dip girişin altında). Sabit kâr hedefi
+  üstü) ve yapısal SL şartıdır (onaylı tepeyi oluşturan yükselişin dibi
+  girişin altında). Sabit kâr hedefi
   ve maliyet yoktur. Kapanmayan pozisyon son kapanmış barın kapanışıyla "AÇIK"
   olarak işaretlenir ve anlık P/L hesaplanır.
 * Ufuk getirileri: giriş barından itibaren +1, +3, +5, +10, +20 bar (1h'de
@@ -597,12 +598,12 @@ def _build_context(df: pd.DataFrame, tf: str, cfg: dict[str, Any]) -> dict[str, 
     engine = str(cfg.get("ENGINE", "classic_pct")).lower()
     if engine == "zzbg":
         zp = cfg["ZZBG_PARAMS"][tf]
-        last_high, last_low = Tarama.compute_zigzag_zzbg(
+        last_high, last_low, paired_low = Tarama.compute_zigzag_zzbg(
             high, low, close,
             int(zp["depth"]), float(zp["deviation_ticks"]), int(zp["backstep"]),
         )
     elif engine == "classic_pct":
-        last_high, last_low = Tarama.compute_zigzag(high, low, float(cfg["ZIGZAG_DEV"]))
+        last_high, last_low, paired_low = Tarama.compute_zigzag(high, low, float(cfg["ZIGZAG_DEV"]))
     else:
         raise ValueError(f"Bilinmeyen ENGINE: {engine}")
     vol_sma = (
@@ -623,7 +624,8 @@ def _build_context(df: pd.DataFrame, tf: str, cfg: dict[str, Any]) -> dict[str, 
     return {
         "n": n, "open": open_, "high": high, "low": low, "close": close, "volume": volume,
         "exmov": exmov, "most": most, "cross_up": cross_up, "cross_down": cross_down,
-        "last_high": last_high, "last_low": last_low, "vol_sma": vol_sma, "vol_ok": vol_ok,
+        "last_high": last_high, "last_low": last_low, "sl_low": paired_low,
+        "vol_sma": vol_sma, "vol_ok": vol_ok,
         "signal_entry": signal_entry, "bos_active": bos_active,
         "bos_age": bos_age_arr, "pullback_age": pullback_age_arr,
         "idx_str": idx_str, "idx_map": idx_map,
@@ -729,11 +731,12 @@ def _evaluate_one(rec: dict[str, Any], ctx: Optional[dict[str, Any]], data_error
 
     params = cfg
     close_j = float(ctx["close"][j])
-    sl_j = _f(ctx["last_low"][j])
+    sl_j = _f(ctx["sl_low"][j])
     ref_j = _f(ctx["last_high"][j])
     vol_sma_j = _f(ctx["vol_sma"][j])
     vol_ratio_j = float(ctx["volume"][j] / vol_sma_j) if (vol_sma_j and vol_sma_j > 0) else None
-    # Yapısal SL şartı: onaylı dip mevcut ve girişin altında (başka eleme filtresi yok).
+    # Yapısal SL şartı: onaylı tepeyi oluşturan yükselişin dibi mevcut ve
+    # girişin altında (başka eleme filtresi yok).
     levels_ok_close = bool(sl_j is not None and close_j > 0.0 and sl_j < close_j)
     rr_close = (
         (ref_j - close_j) / (close_j - sl_j)
@@ -773,7 +776,7 @@ def _evaluate_one(rec: dict[str, Any], ctx: Optional[dict[str, Any]], data_error
         if not bool(ctx["vol_ok"][j]):
             reason.append("hacim filtresi")
         if not levels_ok_close:
-            reason.append("SL seviyesi geçersiz (onaylı dip yok veya girişin altında değil)")
+            reason.append("SL seviyesi geçersiz (tepeyi oluşturan yükselişin onaylı dibi yok veya girişin altında değil)")
         notes.append("Güncel seride sinyal doğrulanamadı (" + ", ".join(reason) + ")")
 
     # Değerlendirmede kullanılacak seviyeler: güncel seri; yoksa rapor (ölçek uyuyorsa)
@@ -2226,8 +2229,8 @@ def build_dashboard(
     kurallarıyla değerlendirilir. Aynı sinyal aynı taramada birden çok raporda geçiyorsa tekilleştirilir; Tarama 1 ve Tarama 2 kayıtları
     ayrı tutulur. Her hisse için yfinance'ten taze düzeltilmiş (auto_adjust) veri indirilir. Sinyal barı ve seviyeler (SL, referans tepe,
     MOST) raporun tarayıcı motoruyla güncel seride yeniden hesaplanır; rapor değeriyle fark varsa Not sütununda gösterilir. Strateji girişi: onaylı tepenin
-    yukarı kırılması (tepe onayı) → MOST aşağı kesişimi (geri çekilme) → MOST yukarı kesişimi ve sinyal barı kapanışının onaylı tepenin üzerinde olması;
-    tek eleme hacim filtresidir (SMA 20 üstü); geri çekilme yaşı, tepe aşımı, risk sınırı ve min bar filtresi yoktur. Strateji sonucu backtest ile aynı
+    yukarı kırılması (tepe onayı) → MOST aşağı kesişimi (geri çekilme) → MOST yukarı kesişimi (kapanışın tepe üzerinde olması gerekmez);
+    tek eleme hacim filtresidir (SMA 20 üstü); geri çekilme yaşı, tepe aşımı, risk sınırı ve min bar filtresi yoktur. SL, onaylı tepeyi oluşturan yükselişin dibidir. Strateji sonucu backtest ile aynı
     kuralları kullanır: giriş sinyal barının kapanışından; çıkış Close &lt; SL ise o bar kapanışından (SL), MOST aşağı
     kesişiminde o bar kapanışından (MOST Aşağı). Sabit kâr hedefi ve maliyet yoktur. Kapanmayan pozisyon son kapanmış barın
     kapanışıyla <b>Açık</b> olarak işaretlenir. Ufuk getirileri giriş barından itibaren +1/+3/+5/+10/+20 bar (1h'de +24 bar)
