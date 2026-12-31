@@ -1126,7 +1126,7 @@ def _range(vals: list[Any], include_zero: bool = False, pad_frac: float = 0.08) 
 def _chart_cumulative(records: list[dict[str, Any]]) -> str:
     W, H = 720, 270
     pl, pr, pt, pb = 58, 18, 30, 38
-    colors = {"1d": "#4ea1ff", "1h": "#d29922"}
+    colors = {"1d": "var(--acc)", "1h": "var(--warn)"}
     groups: list[tuple[str, list[tuple[pd.Timestamp, float, dict[str, Any]]]]] = []
     all_ts: list[pd.Timestamp] = []
     for tf in ("1d", "1h"):
@@ -1165,18 +1165,18 @@ def _chart_cumulative(records: list[dict[str, Any]]) -> str:
     for k in range(5):
         v = lo + (hi - lo) * k / 4.0
         y = Y(v)
-        parts.append(f'<line x1="{pl}" y1="{y:.1f}" x2="{W - pr}" y2="{y:.1f}" stroke="#26303b" stroke-width="1"/>')
-        parts.append(f'<text x="{pl - 6}" y="{y + 4:.1f}" text-anchor="end" font-size="10" fill="#8b98a5">{v:.2f}%</text>')
+        parts.append(f'<line x1="{pl}" y1="{y:.1f}" x2="{W - pr}" y2="{y:.1f}" stroke="var(--svg-grid)" stroke-width="1"/>')
+        parts.append(f'<text x="{pl - 6}" y="{y + 4:.1f}" text-anchor="end" font-size="10" fill="var(--svg-muted)">{v:.2f}%</text>')
     if lo < 0 < hi:
         y0 = Y(0.0)
-        parts.append(f'<line x1="{pl}" y1="{y0:.1f}" x2="{W - pr}" y2="{y0:.1f}" stroke="#6e7b8a" stroke-dasharray="3 3"/>')
+        parts.append(f'<line x1="{pl}" y1="{y0:.1f}" x2="{W - pr}" y2="{y0:.1f}" stroke="var(--svg-zero)" stroke-dasharray="3 3"/>')
     for frac, anchor in ((0.0, "start"), (0.5, "middle"), (1.0, "end")):
         if tmax == tmin:
             label = tmin.strftime("%Y-%m-%d")
         else:
             label = (tmin + (tmax - tmin) * frac).strftime("%Y-%m-%d")
         x = pl + plot_w * frac
-        parts.append(f'<text x="{x:.1f}" y="{H - pb + 18}" text-anchor="{anchor}" font-size="10" fill="#8b98a5">{label}</text>')
+        parts.append(f'<text x="{x:.1f}" y="{H - pb + 18}" text-anchor="{anchor}" font-size="10" fill="var(--svg-muted)">{label}</text>')
     lx = pl
     for tf, series in groups:
         col = colors[tf]
@@ -1187,11 +1187,11 @@ def _chart_cumulative(records: list[dict[str, Any]]) -> str:
             cx, cy = X(ts), Y(y)
             title = f'{r["ticker"]} {tf} · {r["signal_time"]} · ort {y:.2f}%'
             parts.append(
-                f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="3" fill="{col}" stroke="#0f1216" stroke-width="0.6">'
+                f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="3" fill="{col}" stroke="var(--bg)" stroke-width="0.6">'
                 f'<title>{_esc(title)}</title></circle>'
             )
         parts.append(f'<rect x="{lx}" y="8" width="10" height="10" rx="2" fill="{col}"/>')
-        parts.append(f'<text x="{lx + 15}" y="17" font-size="11" fill="#c9d4df">{tf} ({len(series)})</text>')
+        parts.append(f'<text x="{lx + 15}" y="17" font-size="11" fill="var(--svg-text)">{tf} ({len(series)})</text>')
         lx += 82
     return _svg(W, H, "".join(parts))
 
@@ -1220,14 +1220,14 @@ def _chart_hist(records: list[dict[str, Any]]) -> str:
     yticks = sorted(set(int(round(maxc * k / 4.0)) for k in range(5)))
     for t in yticks:
         y = Y(t)
-        parts.append(f'<line x1="{pl}" y1="{y:.1f}" x2="{W - pr}" y2="{y:.1f}" stroke="#26303b" stroke-width="1"/>')
-        parts.append(f'<text x="{pl - 6}" y="{y + 4:.1f}" text-anchor="end" font-size="10" fill="#8b98a5">{t}</text>')
+        parts.append(f'<line x1="{pl}" y1="{y:.1f}" x2="{W - pr}" y2="{y:.1f}" stroke="var(--svg-grid)" stroke-width="1"/>')
+        parts.append(f'<text x="{pl - 6}" y="{y + 4:.1f}" text-anchor="end" font-size="10" fill="var(--svg-muted)">{t}</text>')
     bw = plot_w / nb
     for i in range(nb):
         c = int(counts[i])
         a, b = float(edges[i]), float(edges[i + 1])
         center = (a + b) / 2.0
-        col = "#3fb950" if center >= 0 else "#f85149"
+        col = "var(--good)" if center >= 0 else "var(--bad)"
         x = pl + i * bw + 1.0
         w = max(1.0, bw - 2.0)
         y_top = Y(c)
@@ -1240,26 +1240,26 @@ def _chart_hist(records: list[dict[str, Any]]) -> str:
                 f'<title>{_esc(title)}</title></rect>'
             )
             if c == maxc or bw > 26:
-                parts.append(f'<text x="{x + w / 2:.1f}" y="{y_top - 4:.1f}" text-anchor="middle" font-size="9.5" fill="#c9d4df">{c}</text>')
+                parts.append(f'<text x="{x + w / 2:.1f}" y="{y_top - 4:.1f}" text-anchor="middle" font-size="9.5" fill="var(--svg-text)">{c}</text>')
     for val, anchor in ((lo, "start"), (0.0, "middle"), (hi, "end")):
         if lo <= val <= hi:
             if val == 0.0 and not (lo < 0 < hi):
                 continue
             x = pl + (val - lo) / (hi - lo) * plot_w
-            parts.append(f'<text x="{x:.1f}" y="{H - pb + 18}" text-anchor="{anchor}" font-size="10" fill="#8b98a5">{val:.1f}%</text>')
+            parts.append(f'<text x="{x:.1f}" y="{H - pb + 18}" text-anchor="{anchor}" font-size="10" fill="var(--svg-muted)">{val:.1f}%</text>')
     return _svg(W, H, "".join(parts))
 
 
 def _chart_donut(records: list[dict[str, Any]]) -> str:
     filled = [r for r in records if r.get("is_filled")]
     cats = [
-        ("Kârla kapanan", sum(1 for r in filled if r.get("is_closed") and (r.get("pnl_pct") or 0) > 0), "#3fb950"),
-        ("Zararla kapanan", sum(1 for r in filled if r.get("is_closed") and (r.get("pnl_pct") or 0) < 0), "#f85149"),
-        ("Açık (kârda)", sum(1 for r in filled if r.get("is_open") and (r.get("pnl_pct") or 0) > 0), "#4ea1ff"),
-        ("Açık (zararda)", sum(1 for r in filled if r.get("is_open") and (r.get("pnl_pct") or 0) < 0), "#d29922"),
-        ("Başabaş", sum(1 for r in filled if (r.get("pnl_pct") or 0) == 0), "#6e7681"),
-        ("Bekliyor", sum(1 for r in records if r.get("status") == "BEKLIYOR"), "#8b98a5"),
-        ("Geçersiz / veri yok", sum(1 for r in records if r.get("status") in ("GECERSIZ", "VERI_YOK")), "#5b6673"),
+        ("Kârla kapanan", sum(1 for r in filled if r.get("is_closed") and (r.get("pnl_pct") or 0) > 0), "var(--good)"),
+        ("Zararla kapanan", sum(1 for r in filled if r.get("is_closed") and (r.get("pnl_pct") or 0) < 0), "var(--bad)"),
+        ("Açık (kârda)", sum(1 for r in filled if r.get("is_open") and (r.get("pnl_pct") or 0) > 0), "var(--acc)"),
+        ("Açık (zararda)", sum(1 for r in filled if r.get("is_open") and (r.get("pnl_pct") or 0) < 0), "var(--warn)"),
+        ("Başabaş", sum(1 for r in filled if (r.get("pnl_pct") or 0) == 0), "var(--svg-flat)"),
+        ("Bekliyor", sum(1 for r in records if r.get("status") == "BEKLIYOR"), "var(--svg-muted)"),
+        ("Geçersiz / veri yok", sum(1 for r in records if r.get("status") in ("GECERSIZ", "VERI_YOK")), "var(--svg-faint)"),
     ]
     total = sum(c for _, c, _ in cats)
     if total <= 0:
@@ -1281,15 +1281,15 @@ def _chart_donut(records: list[dict[str, Any]]) -> str:
             f'transform="rotate(-90 {cx} {cy})"><title>{_esc(title)}</title></circle>'
         )
         offset += seg
-    parts.append(f'<text x="{cx}" y="{cy - 2}" text-anchor="middle" font-size="28" font-weight="700" fill="#e6edf3">{total}</text>')
-    parts.append(f'<text x="{cx}" y="{cy + 19}" text-anchor="middle" font-size="11" fill="#8b98a5">sinyal</text>')
+    parts.append(f'<text x="{cx}" y="{cy - 2}" text-anchor="middle" font-size="28" font-weight="700" fill="var(--svg-strong)">{total}</text>')
+    parts.append(f'<text x="{cx}" y="{cy + 19}" text-anchor="middle" font-size="11" fill="var(--svg-muted)">sinyal</text>')
     ly = 44
     for label, count, col in cats:
         if count <= 0:
             continue
         parts.append(f'<rect x="272" y="{ly - 9}" width="11" height="11" rx="2" fill="{col}"/>')
-        parts.append(f'<text x="290" y="{ly}" font-size="11.5" fill="#c9d4df">{_esc(label)}</text>')
-        parts.append(f'<text x="{W - 16}" y="{ly}" text-anchor="end" font-size="11.5" fill="#e6edf3" font-weight="600">{count}</text>')
+        parts.append(f'<text x="290" y="{ly}" font-size="11.5" fill="var(--svg-text)">{_esc(label)}</text>')
+        parts.append(f'<text x="{W - 16}" y="{ly}" text-anchor="end" font-size="11.5" fill="var(--svg-strong)" font-weight="600">{count}</text>')
         ly += 24
     return _svg(W, H, "".join(parts))
 
@@ -1299,7 +1299,7 @@ def _chart_horizons(records: list[dict[str, Any]]) -> str:
     pl, pr, pt, pb = 54, 16, 34, 38
     keys = list(HORIZON_KEYS)
     labels = ["+1 bar", "+3 bar", "+5 bar", "+10 bar", "+20b (1h:+24)"]
-    colors = {"1d": "#4ea1ff", "1h": "#d29922"}
+    colors = {"1d": "var(--acc)", "1h": "var(--warn)"}
     tfs: list[str] = []
     means: dict[str, list[Optional[float]]] = {}
     for tf in ("1d", "1h"):
@@ -1325,15 +1325,15 @@ def _chart_horizons(records: list[dict[str, Any]]) -> str:
     for k in range(5):
         v = lo + (hi - lo) * k / 4.0
         y = Y(v)
-        parts.append(f'<line x1="{pl}" y1="{y:.1f}" x2="{W - pr}" y2="{y:.1f}" stroke="#26303b" stroke-width="1"/>')
-        parts.append(f'<text x="{pl - 6}" y="{y + 4:.1f}" text-anchor="end" font-size="10" fill="#8b98a5">{v:.2f}%</text>')
+        parts.append(f'<line x1="{pl}" y1="{y:.1f}" x2="{W - pr}" y2="{y:.1f}" stroke="var(--svg-grid)" stroke-width="1"/>')
+        parts.append(f'<text x="{pl - 6}" y="{y + 4:.1f}" text-anchor="end" font-size="10" fill="var(--svg-muted)">{v:.2f}%</text>')
     zero_y = Y(0.0)
-    parts.append(f'<line x1="{pl}" y1="{zero_y:.1f}" x2="{W - pr}" y2="{zero_y:.1f}" stroke="#6e7b8a" stroke-dasharray="3 3"/>')
+    parts.append(f'<line x1="{pl}" y1="{zero_y:.1f}" x2="{W - pr}" y2="{zero_y:.1f}" stroke="var(--svg-zero)" stroke-dasharray="3 3"/>')
     group_w = plot_w / len(keys)
     bar_w = min(28.0, group_w * 0.34)
     for gi, label in enumerate(labels):
         gx = pl + gi * group_w
-        parts.append(f'<text x="{gx + group_w / 2:.1f}" y="{H - pb + 18}" text-anchor="middle" font-size="10" fill="#8b98a5">{_esc(label)}</text>')
+        parts.append(f'<text x="{gx + group_w / 2:.1f}" y="{H - pb + 18}" text-anchor="middle" font-size="10" fill="var(--svg-muted)">{_esc(label)}</text>')
         for ti, tf in enumerate(tfs):
             v = means[tf][gi]
             if v is None:
@@ -1354,11 +1354,11 @@ def _chart_horizons(records: list[dict[str, Any]]) -> str:
                 f'fill="{colors[tf]}" fill-opacity="0.85"><title>{_esc(title)}</title></rect>'
             )
             ty = yv - 4 if v >= 0 else yv + 12
-            parts.append(f'<text x="{cx:.1f}" y="{ty:.1f}" text-anchor="middle" font-size="9.5" fill="#c9d4df">{v:+.1f}</text>')
+            parts.append(f'<text x="{cx:.1f}" y="{ty:.1f}" text-anchor="middle" font-size="9.5" fill="var(--svg-text)">{v:+.1f}</text>')
     lx = pl
     for tf in tfs:
         parts.append(f'<rect x="{lx}" y="8" width="10" height="10" rx="2" fill="{colors[tf]}"/>')
-        parts.append(f'<text x="{lx + 15}" y="17" font-size="11" fill="#c9d4df">{tf} ort. ufuk getirisi</text>')
+        parts.append(f'<text x="{lx + 15}" y="17" font-size="11" fill="var(--svg-text)">{tf} ort. ufuk getirisi</text>')
         lx += 138
     return _svg(W, H, "".join(parts))
 
@@ -1391,20 +1391,20 @@ def _chart_movers(records: list[dict[str, Any]]) -> str:
     scale = (right - left) / 2.0 - 56.0
     scale = max(10.0, scale) / max_abs
     parts: list[str] = []
-    parts.append(f'<line x1="{zero_x:.1f}" y1="18" x2="{zero_x:.1f}" y2="{H - 8}" stroke="#6e7b8a" stroke-dasharray="3 3"/>')
+    parts.append(f'<line x1="{zero_x:.1f}" y1="18" x2="{zero_x:.1f}" y2="{H - 8}" stroke="var(--svg-zero)" stroke-dasharray="3 3"/>')
     for i, (t, v, n) in enumerate(chosen):
         y = 22.0 + i * row_h
         bar_h = 16.0
         w = max(1.0, abs(v) * scale)
-        col = "#3fb950" if v >= 0 else "#f85149"
+        col = "var(--good)" if v >= 0 else "var(--bad)"
         title = f"{t}: ort {v:+.2f}% ({n} sinyal)"
-        parts.append(f'<text x="{label_w:.1f}" y="{y + 12:.1f}" text-anchor="end" font-size="11" fill="#c9d4df">{_esc(t)} ({n})</text>')
+        parts.append(f'<text x="{label_w:.1f}" y="{y + 12:.1f}" text-anchor="end" font-size="11" fill="var(--svg-text)">{_esc(t)} ({n})</text>')
         if v >= 0:
             parts.append(f'<rect x="{zero_x:.1f}" y="{y:.1f}" width="{w:.1f}" height="{bar_h:.1f}" rx="2" fill="{col}" fill-opacity="0.85"><title>{_esc(title)}</title></rect>')
-            parts.append(f'<text x="{zero_x + w + 4:.1f}" y="{y + 12:.1f}" font-size="10.5" fill="#c9d4df">{v:+.2f}%</text>')
+            parts.append(f'<text x="{zero_x + w + 4:.1f}" y="{y + 12:.1f}" font-size="10.5" fill="var(--svg-text)">{v:+.2f}%</text>')
         else:
             parts.append(f'<rect x="{zero_x - w:.1f}" y="{y:.1f}" width="{w:.1f}" height="{bar_h:.1f}" rx="2" fill="{col}" fill-opacity="0.85"><title>{_esc(title)}</title></rect>')
-            parts.append(f'<text x="{zero_x - w - 4:.1f}" y="{y + 12:.1f}" text-anchor="end" font-size="10.5" fill="#c9d4df">{v:+.2f}%</text>')
+            parts.append(f'<text x="{zero_x - w - 4:.1f}" y="{y + 12:.1f}" text-anchor="end" font-size="10.5" fill="var(--svg-text)">{v:+.2f}%</text>')
     return _svg(W, H, "".join(parts))
 
 
@@ -1443,25 +1443,25 @@ def _chart_scatter(records: list[dict[str, Any]], mode: str) -> str:
     for k in range(5):
         v = ylo + (yhi - ylo) * k / 4.0
         y = Y(v)
-        parts.append(f'<line x1="{pl}" y1="{y:.1f}" x2="{W - pr}" y2="{y:.1f}" stroke="#26303b" stroke-width="1"/>')
-        parts.append(f'<text x="{pl - 6}" y="{y + 4:.1f}" text-anchor="end" font-size="10" fill="#8b98a5">{v:.1f}%</text>')
+        parts.append(f'<line x1="{pl}" y1="{y:.1f}" x2="{W - pr}" y2="{y:.1f}" stroke="var(--svg-grid)" stroke-width="1"/>')
+        parts.append(f'<text x="{pl - 6}" y="{y + 4:.1f}" text-anchor="end" font-size="10" fill="var(--svg-muted)">{v:.1f}%</text>')
         xv = xlo + (xhi - xlo) * k / 4.0
         x = X(xv)
-        parts.append(f'<line x1="{x:.1f}" y1="{pt}" x2="{x:.1f}" y2="{H - pb}" stroke="#1c232c" stroke-width="1"/>')
+        parts.append(f'<line x1="{x:.1f}" y1="{pt}" x2="{x:.1f}" y2="{H - pb}" stroke="var(--svg-axis)" stroke-width="1"/>')
         xlab = f"{xv:.1f}" if mode == "risk" else f"{xv:.2f}"
-        parts.append(f'<text x="{x:.1f}" y="{H - pb + 16}" text-anchor="middle" font-size="10" fill="#8b98a5">{xlab}</text>')
+        parts.append(f'<text x="{x:.1f}" y="{H - pb + 16}" text-anchor="middle" font-size="10" fill="var(--svg-muted)">{xlab}</text>')
     if ylo < 0 < yhi:
         y0 = Y(0.0)
-        parts.append(f'<line x1="{pl}" y1="{y0:.1f}" x2="{W - pr}" y2="{y0:.1f}" stroke="#6e7b8a" stroke-dasharray="3 3"/>')
+        parts.append(f'<line x1="{pl}" y1="{y0:.1f}" x2="{W - pr}" y2="{y0:.1f}" stroke="var(--svg-zero)" stroke-dasharray="3 3"/>')
     for x, y, r in pts:
-        col = "#3fb950" if y > 0 else ("#f85149" if y < 0 else "#8b98a5")
+        col = "var(--good)" if y > 0 else ("var(--bad)" if y < 0 else "var(--svg-muted)")
         title = f'{r["ticker"]} {r["tf"]} · {r["signal_time"]} · x={x:.2f} · P/L {y:+.2f}%'
         parts.append(
             f'<circle cx="{X(x):.1f}" cy="{Y(y):.1f}" r="4" fill="{col}" fill-opacity="0.78" '
-            f'stroke="#0f1216" stroke-width="0.6"><title>{_esc(title)}</title></circle>'
+            f'stroke="var(--bg)" stroke-width="0.6"><title>{_esc(title)}</title></circle>'
         )
     xlabel = "SL mesafe % (girişe göre)" if mode == "risk" else "Hacim / SMA(20) (sinyal barı)"
-    parts.append(f'<text x="{pl + plot_w / 2:.1f}" y="{H - 8}" text-anchor="middle" font-size="11" fill="#8b98a5">{_esc(xlabel)}</text>')
+    parts.append(f'<text x="{pl + plot_w / 2:.1f}" y="{H - 8}" text-anchor="middle" font-size="11" fill="var(--svg-muted)">{_esc(xlabel)}</text>')
     return _svg(W, H, "".join(parts))
 
 
@@ -1470,29 +1470,77 @@ def _chart_scatter(records: list[dict[str, Any]], mode: str) -> str:
 # =============================================================================
 
 _DASHBOARD_CSS = """
-:root { --bg:#0f1216; --card:#171c23; --card2:#1c232c; --line:#26303b; --txt:#e6edf3; --muted:#8b98a5; --acc:#4ea1ff; --good:#3fb950; --warn:#d29922; --bad:#f85149; }
+:root {
+  color-scheme:dark;
+  --bg:#0f1216; --card:#171c23; --card2:#1c232c; --line:#26303b;
+  --txt:#e6edf3; --muted:#8b98a5; --faint:#6e7b8a;
+  --acc:#4ea1ff; --good:#3fb950; --warn:#d29922; --bad:#f85149;
+  --on-acc:#07131f; --heading:#dbe7f3; --soft:#c6d1dc; --cell-soft:#b8c4d0;
+  --pill-bg:#1b2531; --pill-txt:#cfe0f5; --pill-ok-line:rgba(63,185,80,.5); --pill-ok-txt:#b9ecc1;
+  --btn-bg:#1b2c42; --btn-line:#2e4a6b; --btn-txt:#cfe4ff; --btn-hover:#243a57;
+  --th-bg:#1e2630; --th-txt:#c9d4df;
+  --link:#7cc4ff; --link-hover:#b6ddff; --tick:#dbeafe;
+  --badge-bg:#223042; --badge-txt:#bcd7f7; --badge-muted-bg:#232a33;
+  --row-hover:rgba(255,255,255,.035);
+  --shadow:0 10px 26px rgba(0,0,0,.28);
+  --pos:#56d364; --neg:#ff7b72;
+  --svg-text:#c9d4df; --svg-strong:#e6edf3; --svg-muted:#8b98a5; --svg-grid:#26303b; --svg-axis:#1c232c; --svg-zero:#6e7b8a; --svg-flat:#6e7681; --svg-faint:#5b6673;
+  --st-acik-txt:#9ecbff; --st-acik-bg:rgba(78,161,255,.12); --st-acik-line:rgba(78,161,255,.35);
+  --st-sl-txt:#ff9a92; --st-sl-bg:rgba(248,81,73,.12); --st-sl-line:rgba(248,81,73,.35);
+  --st-most-txt:#f0c36d; --st-most-bg:rgba(210,153,34,.12); --st-most-line:rgba(210,153,34,.35);
+  --st-bek-txt:#c9d4df; --st-bek-bg:rgba(139,152,165,.12);
+  --st-gec-txt:#c9a7ff; --st-gec-bg:rgba(163,113,247,.12); --st-gec-line:rgba(163,113,247,.3);
+  --st-veri-txt:#8b98a5; --st-veri-bg:rgba(110,123,138,.12);
+}
+[data-theme="light"] {
+  color-scheme:light;
+  --bg:#f2f5f8; --card:#ffffff; --card2:#f6f8fa; --line:#d5dde6;
+  --txt:#1c2430; --muted:#5a6978; --faint:#7c8b9a;
+  --acc:#0969da; --good:#1a7f37; --warn:#9a6700; --bad:#cf222e;
+  --on-acc:#ffffff; --heading:#1c2430; --soft:#2b3643; --cell-soft:#3d4a58;
+  --pill-bg:#e9eef3; --pill-txt:#2b3643; --pill-ok-line:rgba(26,127,55,.35); --pill-ok-txt:#1a7f37;
+  --btn-bg:#e9eef3; --btn-line:#c3cfdb; --btn-txt:#1c2430; --btn-hover:#dde6ee;
+  --th-bg:#eef2f6; --th-txt:#3d4a58;
+  --link:#0969da; --link-hover:#0550ae; --tick:#0969da;
+  --badge-bg:#e4ecf5; --badge-txt:#1f4e8c; --badge-muted-bg:#e9eef3;
+  --row-hover:#f2f6fa;
+  --shadow:0 10px 26px rgba(15,23,42,.10);
+  --pos:#1a7f37; --neg:#cf222e;
+  --svg-text:#2b3643; --svg-strong:#1c2430; --svg-muted:#5a6978; --svg-grid:#d5dde6; --svg-axis:#e6ecf2; --svg-zero:#7c8b9a; --svg-flat:#8c959f; --svg-faint:#9aa5b1;
+  --st-acik-txt:#0550ae; --st-acik-bg:rgba(9,105,218,.10); --st-acik-line:rgba(9,105,218,.30);
+  --st-sl-txt:#b42318; --st-sl-bg:rgba(207,34,46,.10); --st-sl-line:rgba(207,34,46,.30);
+  --st-most-txt:#8a5a00; --st-most-bg:rgba(154,103,0,.12); --st-most-line:rgba(154,103,0,.30);
+  --st-bek-txt:#3d4a58; --st-bek-bg:rgba(110,123,138,.12);
+  --st-gec-txt:#6639ba; --st-gec-bg:rgba(130,80,223,.12); --st-gec-line:rgba(130,80,223,.30);
+  --st-veri-txt:#5a6978; --st-veri-bg:rgba(110,123,138,.10);
+}
 * { box-sizing:border-box; }
-body { margin:0; background:var(--bg); color:var(--txt); font:14px/1.5 system-ui,Segoe UI,Roboto,sans-serif; }
+body { margin:0; background:var(--bg); color:var(--txt); font:14px/1.5 system-ui,Segoe UI,Roboto,sans-serif; transition:background .2s ease,color .2s ease; }
 .wrap { max-width:1500px; margin:0 auto; padding:26px 20px 60px; }
+header.top { display:flex; justify-content:space-between; align-items:flex-start; gap:18px; flex-wrap:wrap; }
+header.top > div:first-child { flex:1 1 auto; min-width:0; }
 h1 { font-size:26px; margin:0 0 4px; }
 h2 { font-size:17px; margin:30px 0 8px; display:flex; align-items:center; gap:8px; }
-h3 { font-size:13.5px; margin:0 0 2px; font-weight:600; color:#dbe7f3; }
+h3 { font-size:13.5px; margin:0 0 2px; font-weight:600; color:var(--heading); }
 .sub { color:var(--muted); font-size:13px; }
+button.theme { flex:0 0 auto; cursor:pointer; background:var(--card); color:var(--txt); border:1px solid var(--line); border-radius:10px; padding:9px 14px; font-size:13px; font-weight:600; display:inline-flex; align-items:center; gap:8px; transition:border-color .15s ease,background .15s ease; }
+button.theme:hover { border-color:var(--acc); background:var(--card2); }
+button.theme .dot { width:10px; height:10px; border-radius:50%; background:var(--warn); box-shadow:0 0 0 3px rgba(210,153,34,.14); }
+[data-theme="light"] button.theme .dot { background:var(--acc); box-shadow:0 0 0 3px rgba(9,105,218,.12); }
 .params { display:flex; flex-wrap:wrap; gap:8px; margin:14px 0 6px; }
-.pill { background:#1b2531; border:1px solid var(--line); border-radius:999px; padding:4px 11px; font-size:12px; color:#cfe0f5; }
+.pill { background:var(--pill-bg); border:1px solid var(--line); border-radius:999px; padding:4px 11px; font-size:12px; color:var(--pill-txt); }
 .pill b { color:var(--acc); }
-.pill.ok { border-color:rgba(63,185,80,.5); color:#b9ecc1; }
-.kpis { display:grid; grid-template-columns:repeat(auto-fit,minmax(152px,1fr)); gap:10px; margin:18px 0 6px; }
-.kpi { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:11px 13px; min-width:0; }
-.kpi b { display:block; font-size:21px; line-height:1.22; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-.kpi span { display:block; color:var(--muted); font-size:11.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-.kpi small { display:block; color:#6e7b8a; font-size:10.5px; margin-top:2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-.kpi.good b { color:var(--good); }
-.kpi.bad b { color:var(--bad); }
-.kpi.warn b { color:var(--warn); }
-.kpi.acc b { color:var(--acc); }
-.note { background:var(--card); border:1px solid var(--line); border-left:3px solid var(--acc); border-radius:8px; padding:11px 14px; color:#c6d1dc; font-size:12.5px; margin:16px 0; }
-.note b { color:#e6edf3; }
+.pill.ok { border-color:var(--pill-ok-line); color:var(--pill-ok-txt); }
+.cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(190px,1fr)); gap:12px; margin:18px 0 6px; }
+.card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:15px 16px; box-shadow:var(--shadow); min-width:0; }
+.card .k { color:var(--muted); font-size:12px; text-transform:uppercase; letter-spacing:.05em; font-weight:600; }
+.card .v { font-size:27px; font-weight:700; margin-top:4px; font-variant-numeric:tabular-nums; line-height:1.15; }
+.card .n { color:var(--faint); font-size:12px; margin-top:4px; }
+.card.green .v { color:var(--good); }
+.card.amber .v { color:var(--warn); }
+.card.blue .v { color:var(--acc); }
+.note { background:var(--card); border:1px solid var(--line); border-left:3px solid var(--acc); border-radius:8px; padding:11px 14px; color:var(--soft); font-size:12.5px; margin:16px 0; }
+.note b { color:var(--txt); }
 .charts { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; margin:14px 0 4px; }
 .chart-card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:13px 14px 10px; min-width:0; }
 .chart-card.wide { grid-column:span 2; }
@@ -1502,46 +1550,46 @@ h3 { font-size:13.5px; margin:0 0 2px; font-weight:600; color:#dbe7f3; }
 .toolbar { display:flex; align-items:center; gap:9px; flex-wrap:wrap; margin:10px 0 10px; }
 .tftabs { display:flex; gap:6px; }
 .tftabs button { background:var(--card); border:1px solid var(--line); color:var(--txt); border-radius:8px; padding:6px 13px; cursor:pointer; font-size:12.5px; }
-.tftabs button.on { background:var(--acc); color:#07131f; border-color:var(--acc); font-weight:700; }
+.tftabs button.on { background:var(--acc); color:var(--on-acc); border-color:var(--acc); font-weight:700; }
 .toolbar select, .toolbar input[type="search"], .toolbar input[type="date"] { background:var(--card); border:1px solid var(--line); color:var(--txt); border-radius:8px; padding:6px 9px; font-size:12.5px; }
 .toolbar input[type="search"] { min-width:150px; }
 .toolbar label { color:var(--muted); font-size:11.5px; display:flex; align-items:center; gap:5px; }
-.btn { background:#1b2c42; border:1px solid #2e4a6b; color:#cfe4ff; border-radius:8px; padding:6px 12px; cursor:pointer; font-size:12.5px; }
-.btn:hover { background:#243a57; }
+.btn { background:var(--btn-bg); border:1px solid var(--btn-line); color:var(--btn-txt); border-radius:8px; padding:6px 12px; cursor:pointer; font-size:12.5px; }
+.btn:hover { background:var(--btn-hover); }
 .count { color:var(--muted); font-size:12px; margin-left:auto; white-space:nowrap; }
 .tbl-wrap { overflow:auto; border:1px solid var(--line); border-radius:10px; background:var(--card); max-height:78vh; }
 table { border-collapse:collapse; width:100%; font-size:12.4px; white-space:nowrap; }
 th, td { padding:7px 9px; border-bottom:1px solid var(--line); text-align:right; }
-th { background:#1e2630; color:#c9d4df; font-weight:600; cursor:pointer; position:sticky; top:0; user-select:none; z-index:1; }
-th:hover { color:#fff; }
+th { background:var(--th-bg); color:var(--th-txt); font-weight:600; cursor:pointer; position:sticky; top:0; user-select:none; z-index:1; }
+th:hover { color:var(--txt); }
 th:first-child, td:first-child { text-align:left; }
-tbody tr:hover td { background:rgba(255,255,255,.035); }
+tbody tr:hover td { background:var(--row-hover); }
 td.num { font-variant-numeric:tabular-nums; }
-td.note-cell { text-align:left; white-space:normal; min-width:220px; max-width:420px; color:#b8c4d0; font-size:11.5px; }
-.pos { color:#56d364; }
-.neg { color:#ff7b72; }
-.flat { color:#b8c4d0; }
-.tick { font-weight:700; color:#dbeafe; text-decoration:none; border-bottom:1px dotted rgba(124,196,255,.45); }
-.tick:hover { color:#7cc4ff; border-bottom-color:#7cc4ff; }
-.src-link { color:#7cc4ff; text-decoration:none; border-bottom:1px dotted rgba(124,196,255,.45); }
-.src-link:hover { color:#b6ddff; border-bottom-color:#b6ddff; }
+td.note-cell { text-align:left; white-space:normal; min-width:220px; max-width:420px; color:var(--cell-soft); font-size:11.5px; }
+.pos { color:var(--pos); }
+.neg { color:var(--neg); }
+.flat { color:var(--cell-soft); }
+.tick { font-weight:700; color:var(--tick); text-decoration:none; border-bottom:1px dotted var(--link); }
+.tick:hover { color:var(--link-hover); border-bottom-color:var(--link-hover); }
+.src-link { color:var(--link); text-decoration:none; border-bottom:1px dotted var(--link); }
+.src-link:hover { color:var(--link-hover); border-bottom-color:var(--link-hover); }
 .st { display:inline-block; border-radius:999px; padding:1px 8px; font-size:11px; font-weight:600; border:1px solid var(--line); }
-.st-ACIK { color:#9ecbff; background:rgba(78,161,255,.12); border-color:rgba(78,161,255,.35); }
-.st-SL { color:#ff9a92; background:rgba(248,81,73,.12); border-color:rgba(248,81,73,.35); }
-.st-MOST_DOWN { color:#f0c36d; background:rgba(210,153,34,.12); border-color:rgba(210,153,34,.35); }
-.st-BEKLIYOR { color:#c9d4df; background:rgba(139,152,165,.12); }
-.st-GECERSIZ { color:#c9a7ff; background:rgba(163,113,247,.12); border-color:rgba(163,113,247,.3); }
-.st-VERI_YOK { color:#8b98a5; background:rgba(110,123,138,.12); }
+.st-ACIK { color:var(--st-acik-txt); background:var(--st-acik-bg); border-color:var(--st-acik-line); }
+.st-SL { color:var(--st-sl-txt); background:var(--st-sl-bg); border-color:var(--st-sl-line); }
+.st-MOST_DOWN { color:var(--st-most-txt); background:var(--st-most-bg); border-color:var(--st-most-line); }
+.st-BEKLIYOR { color:var(--st-bek-txt); background:var(--st-bek-bg); }
+.st-GECERSIZ { color:var(--st-gec-txt); background:var(--st-gec-bg); border-color:var(--st-gec-line); }
+.st-VERI_YOK { color:var(--st-veri-txt); background:var(--st-veri-bg); }
 .empty { background:var(--card); border:1px dashed var(--line); border-radius:10px; padding:18px; color:var(--muted); text-align:center; }
-.badge { background:#223042; color:#bcd7f7; border-radius:999px; padding:1px 9px; font-size:12px; font-weight:600; }
-.badge.muted { background:#232a33; color:var(--muted); }
+.badge { background:var(--badge-bg); color:var(--badge-txt); border-radius:999px; padding:1px 9px; font-size:12px; font-weight:600; }
+.badge.muted { background:var(--badge-muted-bg); color:var(--muted); }
 .hint { color:var(--muted); font-size:12px; margin:0 0 8px; }
 details.issues { margin-top:22px; background:var(--card); border:1px solid var(--line); border-radius:10px; padding:10px 14px; }
-details.issues summary { cursor:pointer; color:#c9d4df; }
+details.issues summary { cursor:pointer; color:var(--th-txt); }
 details.issues .tbl-wrap { margin-top:10px; }
 footer { color:var(--muted); font-size:12px; margin-top:28px; }
 @media (max-width:900px) { .charts { grid-template-columns:1fr; } .chart-card.wide { grid-column:auto; } }
-@media (max-width:700px) { .wrap { padding:18px 10px 40px; } h1 { font-size:21px; } .count { margin-left:0; } }
+@media (max-width:700px) { .wrap { padding:18px 10px 40px; } h1 { font-size:21px; } .count { margin-left:0; } .card .v { font-size:23px; } }
 """
 
 TV_CHART_BASE = "https://tr.tradingview.com/chart/?symbol=BIST%3A"
@@ -1581,14 +1629,109 @@ def _static_table(headers: list[str], rows: list[list[str]], table_id: str) -> s
     )
 
 
-def _kpi(value: str, label: str, sub: str = "", cls: str = "") -> str:
-    sub_html = f"<small>{_esc(sub)}</small>" if sub else ""
-    return f'<div class="kpi {cls}"><b>{_esc(value)}</b><span>{_esc(label)}</span>{sub_html}</div>'
+def _card_stats(records: list[dict[str, Any]]) -> dict[str, Any]:
+    closed = [r for r in records if r.get("is_closed") and r.get("pnl_pct") is not None]
+    open_ = [r for r in records if r.get("is_open")]
+    wins = [r for r in closed if r["pnl_pct"] > 0]
+    losses = [r for r in closed if r["pnl_pct"] < 0]
+    gains = sum(r["pnl_pct"] for r in wins)
+    loss_abs = abs(sum(r["pnl_pct"] for r in losses))
+    closed_rets = [r["pnl_pct"] for r in closed]
+    open_rets = [r["pnl_pct"] for r in open_ if r.get("pnl_pct") is not None]
+    return {
+        "total": len(records),
+        "open": len(open_),
+        "closed": len(closed),
+        "wins": len(wins),
+        "losses": len(losses),
+        "win_rate": (len(wins) / len(closed) * 100.0) if closed else None,
+        "avg_closed": _mean(closed_rets),
+        "median_closed": _median(closed_rets),
+        "best": max(closed_rets) if closed_rets else None,
+        "worst": min(closed_rets) if closed_rets else None,
+        "pf": (gains / loss_abs) if (closed and loss_abs > 0) else (None if not closed else float("inf")),
+        "open_rets": len(open_rets),
+        "open_sum": sum(open_rets) if open_rets else None,
+        "open_avg": _mean(open_rets),
+        "open_median": _median(open_rets),
+        "open_pos": sum(1 for v in open_rets if v > 0),
+        "open_neg": sum(1 for v in open_rets if v < 0),
+        "open_best": max(open_rets) if open_rets else None,
+        "open_worst": min(open_rets) if open_rets else None,
+        "most_exits": sum(1 for r in closed if r.get("status") == "MOST_DOWN"),
+        "stop_exits": sum(1 for r in closed if r.get("status") == "SL"),
+    }
+
+
+def _card_pct(value: Optional[float]) -> str:
+    if value is None or not math.isfinite(float(value)):
+        return "-"
+    return f"{value:+.2f}%".replace(".", ",")
+
+
+def _card_pf(value: Optional[float]) -> str:
+    if value is None:
+        return "—"
+    if isinstance(value, float) and not np.isfinite(value):
+        return "∞"
+    return f"{value:.2f}".replace(".", ",")
+
+
+def _cards_html(records: list[dict[str, Any]]) -> str:
+    st = _card_stats(records)
+    win_rate = f"{st['win_rate']:.1f}%".replace(".", ",") if st["win_rate"] is not None else "—"
+    return (
+        '<div class="cards">'
+        f'<div class="card"><div class="k">Toplam Sinyal</div><div class="v">{st["total"]}</div>'
+        '<div class="n">Tüm tarama raporları, tekilleştirilmiş</div></div>'
+        f'<div class="card blue"><div class="k">Açık Pozisyon</div><div class="v">{st["open"]}</div>'
+        '<div class="n">Hâlâ devam eden sinyaller</div></div>'
+        f'<div class="card"><div class="k">Kapanan İşlem</div><div class="v">{st["closed"]}</div>'
+        f'<div class="n">MOST {st["most_exits"]} · Stop {st["stop_exits"]}</div></div>'
+        '<div class="card green"><div class="k">Kazanma Oranı</div>'
+        f'<div class="v">{win_rate}</div>'
+        f'<div class="n">{st["wins"]} kazanan / {st["losses"]} kaybeden</div></div>'
+        f'<div class="card {"green" if (st["avg_closed"] or 0) >= 0 else "amber"}"><div class="k">Ort. Getiri (Kapanan)</div>'
+        f'<div class="v">{_card_pct(st["avg_closed"])}</div>'
+        f'<div class="n">Medyan {_card_pct(st["median_closed"])}</div></div>'
+        f'<div class="card"><div class="k">Profit Factor</div><div class="v">{_card_pf(st["pf"])}</div>'
+        f'<div class="n">En iyi {_card_pct(st["best"])} · En kötü {_card_pct(st["worst"])}</div></div>'
+        f'<div class="card {"green" if (st["open_sum"] or 0) >= 0 else "amber"}"><div class="k">Toplam Getiri (Açık)</div>'
+        f'<div class="v">{_card_pct(st["open_sum"])}</div>'
+        f'<div class="n">Eşit ağırlık, basit toplam · {st["open_rets"]} açık</div></div>'
+        f'<div class="card {"green" if (st["open_avg"] or 0) >= 0 else "amber"}"><div class="k">Ort. Getiri (Açık)</div>'
+        f'<div class="v">{_card_pct(st["open_avg"])}</div>'
+        f'<div class="n">Medyan {_card_pct(st["open_median"])} · {st["open_rets"]} açık</div></div>'
+        '<div class="card"><div class="k">Kârda / Zararda (AÇIK)</div>'
+        f'<div class="v">{st["open_pos"]} / {st["open_neg"]}</div>'
+        f'<div class="n">En iyi {_card_pct(st["open_best"])} · En kötü {_card_pct(st["open_worst"])}</div></div>'
+        "</div>"
+    )
 
 
 _DASHBOARD_JS = r"""
 (function () {
   'use strict';
+  var root = document.documentElement;
+  var themeBtn = document.getElementById('themeToggle');
+  function syncTheme() {
+    var light = root.getAttribute('data-theme') === 'light';
+    if (themeBtn) {
+      themeBtn.setAttribute('aria-pressed', light ? 'true' : 'false');
+      var lbl = themeBtn.querySelector('.lbl');
+      if (lbl) lbl.textContent = light ? 'Karanlık Tema' : 'Aydınlık Tema';
+    }
+  }
+  if (themeBtn) {
+    themeBtn.addEventListener('click', function () {
+      var light = root.getAttribute('data-theme') === 'light';
+      if (light) { root.removeAttribute('data-theme'); }
+      else { root.setAttribute('data-theme', 'light'); }
+      try { localStorage.setItem('zzmost-theme', light ? 'dark' : 'light'); } catch (e) {}
+      syncTheme();
+    });
+  }
+  syncTheme();
   var D = window.__SONUC__ || {};
   var recs = D.records || [];
   var tvBase = 'https://tr.tradingview.com/chart/?symbol=BIST%3A';
@@ -1832,30 +1975,7 @@ def build_dashboard(
     <div class="empty">Bu dilimde güncel sinyal yok. Yeni tarama raporunda {tf} güncel sinyali çıkarsa burada değerlendirilir.</div>
   </section>"""
 
-        best = m.get("best")
-        worst = m.get("worst")
-        best_val = _pct(best["pnl_pct"]) if best else "—"
-        best_sub = f'{best["ticker"]} · {best["signal_time"]}' if best else ""
-        worst_val = _pct(worst["pnl_pct"]) if worst else "—"
-        worst_sub = f'{worst["ticker"]} · {worst["signal_time"]}' if worst else ""
-        kpis = "".join([
-            _kpi(str(m["total"]), "güncel sinyal", "tekilleştirilmiş", "acc"),
-            _kpi(str(m["filled"]), "değerlendirilen (giriş var)", f'Kapanan {m["closed"]} · Açık {m["open"]}'),
-            _kpi(str(m["winners"]), "kazanan sinyal", "anlık P/L > 0", "good"),
-            _kpi(str(m["losers"]), "kaybeden sinyal", "anlık P/L < 0", "bad"),
-            _kpi(_pct(m["win_rate"], signed=False, d=1), "win rate", "kazanan / (kazanan + kaybeden)",
-                 "good" if (m["win_rate"] or 0) >= 50 else ""),
-            _kpi(_pct(m["avg_return"]), "ortalama getiri", f'medyan {_pct(m["median_return"])}',
-                 "good" if (m["avg_return"] or 0) > 0 else ("bad" if (m["avg_return"] or 0) < 0 else "")),
-            _kpi(_fmt_signed(m["avg_r"], 2), "ortalama R", f'medyan R {_fmt_signed(m["median_r"], 2)}'),
-            _kpi(str(m["closed"]), "kapanan işlem", f'SL {m["exit_sl"]} · MOST Aşağı {m["exit_most"]}'),
-            _kpi(str(m["open"]), "açık pozisyon", "son kapanmış bar P/L'si", "acc"),
-            _kpi(str(m["pending"]), "bekleyen", "giriş sonraki bar açılışı", "warn"),
-            _kpi(str(m["invalid"]), "geçersiz giriş", "seviye / risk şartı", "warn"),
-            _kpi(str(m["nodata"]), "veri yok", "sinyal barı bulunamadı"),
-            _kpi(best_val, "en iyi sinyal", best_sub, "good"),
-            _kpi(worst_val, "en kötü sinyal", worst_sub, "bad"),
-        ])
+        cards = _cards_html(recs)
         h_txt = "+1, +3, +5, +10, +20 bar" if tf == "1d" else "+1, +3, +5, +10, +24 bar"
         charts_html = f"""
   <div class="charts">
@@ -1918,7 +2038,7 @@ def build_dashboard(
         return f"""
   <section class="tfsec" id="sec-{tf}">
     <h2>{title} Sonuçları <span class="badge">{len(recs)} güncel sinyal</span></h2>
-    <div class="kpis">{kpis}</div>
+    {cards}
     {charts_html}
     <h2>Sonuç Tablosu — {title} <span class="badge">{len(recs)}</span></h2>
     <p class="hint">Sütun başlığına tıklayarak sırala; durum/sonuç seçicileri, arama ve tarih aralığıyla filtrele. CSV indir butonu görünen satırları indirir.</p>
@@ -2051,6 +2171,7 @@ def build_dashboard(
         '<span class="pill">Çıkış <b>Close &lt; SL veya MOST aşağı kesişimi</b></span>',
         '<span class="pill ok">Maliyet modeli yok</span>',
     ])
+    overall_cards = _cards_html(records)
 
     payload = {
         "generated_at": generated_at,
@@ -2076,18 +2197,27 @@ def build_dashboard(
     payload_json = json.dumps(payload, ensure_ascii=False, allow_nan=False, separators=(",", ":")).replace("</", "<\\/")
 
     header = f"""<!DOCTYPE html>
-<html lang="tr">
+<html lang="tr" data-theme="dark">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ZigZag + ZZBG + MOST — Sinyal Sonuç Paneli</title>
+<script>(function(){{try{{if(localStorage.getItem('zzmost-theme')==='light'){{document.documentElement.setAttribute('data-theme','light');}}}}catch(e){{}}}})();</script>
 <style>{_DASHBOARD_CSS}</style>
 </head>
 <body>
 <div class="wrap">
-  <h1>ZigZag + ZZBG + MOST — Sinyal Sonuç Paneli</h1>
-  <div class="sub">Üretim: {_esc(generated_at)} · {len(sources)} tarama raporu · {total_records} güncel sinyal (1d: {b1["total"]} · 1h: {bh["total"]}) · Tarama 1 + Tarama 2 · değerlendirme taze auto_adjust veriyle</div>
+  <header class="top">
+    <div>
+      <h1>ZigZag + ZZBG + MOST — Sinyal Sonuç Paneli</h1>
+      <div class="sub">Üretim: {_esc(generated_at)} · {len(sources)} tarama raporu · {total_records} güncel sinyal (1d: {b1["total"]} · 1h: {bh["total"]}) · Tarama 1 + Tarama 2 · değerlendirme taze auto_adjust veriyle</div>
+    </div>
+    <button class="theme" id="themeToggle" type="button" aria-label="Tema değiştir">
+      <span class="dot" aria-hidden="true"></span><span class="lbl">Aydınlık Tema</span>
+    </button>
+  </header>
   <div class="params">{params_pills}</div>
+  {overall_cards}
 
   <div class="note">
     <b>Yöntem:</b> Yalnızca tarama raporlarındaki <b>güncel sinyaller</b> (signals-1d ve signals-1h) değerlendirilir; raporlardaki
