@@ -1651,11 +1651,11 @@ def _card_stats(records: list[dict[str, Any]]) -> dict[str, Any]:
         "worst": min(closed_rets) if closed_rets else None,
         "pf": (gains / loss_abs) if (closed and loss_abs > 0) else (None if not closed else float("inf")),
         "open_rets": len(open_rets),
-        "open_sum": sum(open_rets) if open_rets else None,
         "open_avg": _mean(open_rets),
         "open_median": _median(open_rets),
         "open_pos": sum(1 for v in open_rets if v > 0),
         "open_neg": sum(1 for v in open_rets if v < 0),
+        "open_flat": sum(1 for v in open_rets if v == 0),
         "open_best": max(open_rets) if open_rets else None,
         "open_worst": min(open_rets) if open_rets else None,
         "most_exits": sum(1 for r in closed if r.get("status") == "MOST_DOWN"),
@@ -1677,9 +1677,16 @@ def _card_pf(value: Optional[float]) -> str:
     return f"{value:.2f}".replace(".", ",")
 
 
+def _card_tone(value: Optional[float]) -> str:
+    if value is None or not math.isfinite(float(value)):
+        return ""
+    return "green" if value >= 0 else "amber"
+
+
 def _cards_html(records: list[dict[str, Any]]) -> str:
     st = _card_stats(records)
     win_rate = f"{st['win_rate']:.1f}%".replace(".", ",") if st["win_rate"] is not None else "—"
+    win_cls = "green" if (st["win_rate"] is not None and st["win_rate"] >= 50.0) else ""
     return (
         '<div class="cards">'
         f'<div class="card"><div class="k">Toplam Sinyal</div><div class="v">{st["total"]}</div>'
@@ -1688,23 +1695,20 @@ def _cards_html(records: list[dict[str, Any]]) -> str:
         '<div class="n">Hâlâ devam eden sinyaller</div></div>'
         f'<div class="card"><div class="k">Kapanan İşlem</div><div class="v">{st["closed"]}</div>'
         f'<div class="n">MOST {st["most_exits"]} · Stop {st["stop_exits"]}</div></div>'
-        '<div class="card green"><div class="k">Kazanma Oranı</div>'
+        f'<div class="card {win_cls}"><div class="k">Kazanma Oranı (Kapanan)</div>'
         f'<div class="v">{win_rate}</div>'
         f'<div class="n">{st["wins"]} kazanan / {st["losses"]} kaybeden</div></div>'
-        f'<div class="card {"green" if (st["avg_closed"] or 0) >= 0 else "amber"}"><div class="k">Ort. Getiri (Kapanan)</div>'
+        f'<div class="card {_card_tone(st["avg_closed"])}"><div class="k">Ort. Getiri (Kapanan)</div>'
         f'<div class="v">{_card_pct(st["avg_closed"])}</div>'
         f'<div class="n">Medyan {_card_pct(st["median_closed"])}</div></div>'
         f'<div class="card"><div class="k">Profit Factor</div><div class="v">{_card_pf(st["pf"])}</div>'
         f'<div class="n">En iyi {_card_pct(st["best"])} · En kötü {_card_pct(st["worst"])}</div></div>'
-        f'<div class="card {"green" if (st["open_sum"] or 0) >= 0 else "amber"}"><div class="k">Toplam Getiri (Açık)</div>'
-        f'<div class="v">{_card_pct(st["open_sum"])}</div>'
-        f'<div class="n">Eşit ağırlık, basit toplam · {st["open_rets"]} açık</div></div>'
-        f'<div class="card {"green" if (st["open_avg"] or 0) >= 0 else "amber"}"><div class="k">Ort. Getiri (Açık)</div>'
+        f'<div class="card {_card_tone(st["open_avg"])}"><div class="k">Ort. Getiri (Açık)</div>'
         f'<div class="v">{_card_pct(st["open_avg"])}</div>'
-        f'<div class="n">Medyan {_card_pct(st["open_median"])} · {st["open_rets"]} açık</div></div>'
+        f'<div class="n">Eşit ağırlıklı ortalama · Medyan {_card_pct(st["open_median"])} · {st["open_rets"]} açık</div></div>'
         '<div class="card"><div class="k">Kârda / Zararda (AÇIK)</div>'
         f'<div class="v">{st["open_pos"]} / {st["open_neg"]}</div>'
-        f'<div class="n">En iyi {_card_pct(st["open_best"])} · En kötü {_card_pct(st["open_worst"])}</div></div>'
+        f'<div class="n">{st["open_flat"]} başabaş · En iyi {_card_pct(st["open_best"])} · En kötü {_card_pct(st["open_worst"])}</div></div>'
         "</div>"
     )
 
