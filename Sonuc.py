@@ -1534,6 +1534,8 @@ button.theme .dot { width:10px; height:10px; border-radius:50%; background:var(-
 .pill b { color:var(--acc); }
 .pill.ok { border-color:var(--pill-ok-line); color:var(--pill-ok-txt); }
 .cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(190px,1fr)); gap:12px; margin:18px 0 6px; }
+.cards-block { margin: 4px 0 10px; }
+.cards-block h2 { margin: 18px 0 2px; }
 .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:15px 16px; box-shadow:var(--shadow); min-width:0; }
 .card .k { color:var(--muted); font-size:12px; text-transform:uppercase; letter-spacing:.05em; font-weight:600; }
 .card .v { font-size:27px; font-weight:700; margin-top:4px; font-variant-numeric:tabular-nums; line-height:1.15; }
@@ -1629,6 +1631,19 @@ def _static_table(headers: list[str], rows: list[list[str]], table_id: str) -> s
     )
 
 
+def _equal_weight_total(rets: list[float]) -> Optional[float]:
+    """Eşit ağırlıklı portföy getirisi: Σ (1/N) · r_i.
+
+    Açık pozisyonlar aynı sermayeyle eşzamanlı tutulduğunda toplam portföy
+    getirisi budur; yüzde getirilerin düz toplamı portföy getirisi değildir.
+    """
+    xs = _finite(rets)
+    if not xs:
+        return None
+    w = 1.0 / len(xs)
+    return sum(w * x for x in xs)
+
+
 def _card_stats(records: list[dict[str, Any]]) -> dict[str, Any]:
     closed = [r for r in records if r.get("is_closed") and r.get("pnl_pct") is not None]
     open_ = [r for r in records if r.get("is_open")]
@@ -1651,7 +1666,7 @@ def _card_stats(records: list[dict[str, Any]]) -> dict[str, Any]:
         "worst": min(closed_rets) if closed_rets else None,
         "pf": (gains / loss_abs) if (closed and loss_abs > 0) else (None if not closed else float("inf")),
         "open_rets": len(open_rets),
-        "open_avg": _mean(open_rets),
+        "open_total": _equal_weight_total(open_rets),
         "open_median": _median(open_rets),
         "open_pos": sum(1 for v in open_rets if v > 0),
         "open_neg": sum(1 for v in open_rets if v < 0),
@@ -1703,9 +1718,9 @@ def _cards_html(records: list[dict[str, Any]]) -> str:
         f'<div class="n">Medyan {_card_pct(st["median_closed"])}</div></div>'
         f'<div class="card"><div class="k">Profit Factor</div><div class="v">{_card_pf(st["pf"])}</div>'
         f'<div class="n">En iyi {_card_pct(st["best"])} · En kötü {_card_pct(st["worst"])}</div></div>'
-        f'<div class="card {_card_tone(st["open_avg"])}"><div class="k">Ort. Getiri (Açık)</div>'
-        f'<div class="v">{_card_pct(st["open_avg"])}</div>'
-        f'<div class="n">Eşit ağırlıklı ortalama · Medyan {_card_pct(st["open_median"])} · {st["open_rets"]} açık</div></div>'
+        f'<div class="card {_card_tone(st["open_total"])}"><div class="k">Toplam Getiri (Açık)</div>'
+        f'<div class="v">{_card_pct(st["open_total"])}</div>'
+        f'<div class="n">Eşit ağırlıklı portföy (ağırlık 1/{st["open_rets"] or 1}) · Medyan {_card_pct(st["open_median"])} · {st["open_rets"]} açık</div></div>'
         '<div class="card"><div class="k">Kârda / Zararda (AÇIK)</div>'
         f'<div class="v">{st["open_pos"]} / {st["open_neg"]}</div>'
         f'<div class="n">{st["open_flat"]} başabaş · En iyi {_card_pct(st["open_best"])} · En kötü {_card_pct(st["open_worst"])}</div></div>'
@@ -1979,7 +1994,6 @@ def build_dashboard(
     <div class="empty">Bu dilimde güncel sinyal yok. Yeni tarama raporunda {tf} güncel sinyali çıkarsa burada değerlendirilir.</div>
   </section>"""
 
-        cards = _cards_html(recs)
         h_txt = "+1, +3, +5, +10, +20 bar" if tf == "1d" else "+1, +3, +5, +10, +24 bar"
         charts_html = f"""
   <div class="charts">
@@ -2042,7 +2056,6 @@ def build_dashboard(
         return f"""
   <section class="tfsec" id="sec-{tf}">
     <h2>{title} Sonuçları <span class="badge">{len(recs)} güncel sinyal</span></h2>
-    {cards}
     {charts_html}
     <h2>Sonuç Tablosu — {title} <span class="badge">{len(recs)}</span></h2>
     <p class="hint">Sütun başlığına tıklayarak sırala; durum/sonuç seçicileri, arama ve tarih aralığıyla filtrele. CSV indir butonu görünen satırları indirir.</p>
@@ -2176,6 +2189,17 @@ def build_dashboard(
         '<span class="pill ok">Maliyet modeli yok</span>',
     ])
     overall_cards = _cards_html(records)
+    cards_1d = _cards_html([r for r in records if r["tf"] == "1d"])
+    cards_1h = _cards_html([r for r in records if r["tf"] == "1h"])
+    top_cards = (
+        f"{overall_cards}"
+        '<div class="cards-block">'
+        f'<h2>Günlük (1d) Özet Kartları <span class="badge">{b1["total"]} güncel sinyal</span></h2>'
+        f"{cards_1d}"
+        f'<h2>Saatlik (1h) Özet Kartları <span class="badge">{bh["total"]} güncel sinyal</span></h2>'
+        f"{cards_1h}"
+        "</div>"
+    )
 
     payload_records = [
         dict(r, chart_url=BistLinks.investing_chart_url(r.get("ticker", "")))
@@ -2224,7 +2248,7 @@ def build_dashboard(
     </button>
   </header>
   <div class="params">{params_pills}</div>
-  {overall_cards}
+  {top_cards}
 
   <div class="note">
     <b>Yöntem:</b> Yalnızca tarama raporlarındaki <b>güncel sinyaller</b> (signals-1d ve signals-1h) değerlendirilir; raporlardaki
