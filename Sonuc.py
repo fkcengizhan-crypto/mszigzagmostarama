@@ -23,10 +23,12 @@ Değerlendirme
 * Sinyal barı ve seviyeler taze seride Tarama.py'nin indikatörleriyle
   (compute_most / compute_zigzag / compute_signal_state) yeniden hesaplanır;
   split/temettü sonrası rapor değeriyle fark varsa kayıtta not edilir.
-* Strateji sonucu (backtest kuralları): giriş sinyalden sonraki barın
-  açılışından (next_open); çıkış Close < SL ise o bar kapanışından (SL), ya da
-  MOST aşağı kesişiminde o bar kapanışından (MOST_DOWN). Sabit kâr hedefi ve
-  maliyet yoktur. Kapanmayan pozisyon son kapanmış barın kapanışıyla "AÇIK"
+* Strateji sonucu (backtest kuralları): giriş sinyal barının kapanışından
+  (close); çıkış Close < SL ise o bar kapanışından (SL), ya da MOST aşağı
+  kesişiminde o bar kapanışından (MOST_DOWN). Geri çekilme yaşı, tepe aşımı,
+  risk sınırı ve min bar filtresi yoktur; tek eleme hacim filtresi (SMA 20
+  üstü) ve yapısal SL şartıdır (onaylı dip girişin altında). Sabit kâr hedefi
+  ve maliyet yoktur. Kapanmayan pozisyon son kapanmış barın kapanışıyla "AÇIK"
   olarak işaretlenir ve anlık P/L hesaplanır.
 * Ufuk getirileri: giriş barından itibaren +1, +3, +5, +10, +20 bar (1h'de
   +1, +3, +5, +10, +24 bar) kapanışa göre; ayrıca MFE (% en yüksek lehte) ve
@@ -731,22 +733,16 @@ def _evaluate_one(rec: dict[str, Any], ctx: Optional[dict[str, Any]], data_error
     ref_j = _f(ctx["last_high"][j])
     vol_sma_j = _f(ctx["vol_sma"][j])
     vol_ratio_j = float(ctx["volume"][j] / vol_sma_j) if (vol_sma_j and vol_sma_j > 0) else None
-    levels_ok_close, rr_close = Tarama._levels_valid(
-        close_j, sl_j if sl_j is not None else float("nan"), ref_j if ref_j is not None else float("nan"),
-        float(params["MIN_RR"]), float(params["MIN_RISK_PCT"]) / 100.0,
+    # Yapısal SL şartı: onaylı dip mevcut ve girişin altında (başka eleme filtresi yok).
+    levels_ok_close = bool(sl_j is not None and close_j > 0.0 and sl_j < close_j)
+    rr_close = (
+        (ref_j - close_j) / (close_j - sl_j)
+        if (levels_ok_close and ref_j is not None and ref_j > close_j)
+        else float("nan")
     )
     risk_close = ((close_j - sl_j) / close_j * 100.0) if (sl_j is not None and close_j > 0) else None
     ext_close = ((close_j / ref_j - 1.0) * 100.0) if (ref_j is not None and ref_j > 0 and close_j > 0) else None
-    pb_age_j = int(ctx["pullback_age"][j])
-    max_pullback = int(params.get("MAX_PULLBACK_BARS", 50))
-    max_ext = float(params.get("MAX_EXT_PCT", 8.0))
-    max_risk = float(params.get("MAX_RISK_PCT", 12.0))
-    ext_ok = ext_close is not None and ext_close <= max_ext + 1e-9
-    risk_ok = risk_close is not None and risk_close <= max_risk + 1e-9
-    pb_ok = (not bool(params.get("USE_PULLBACK_RULE", True))) or (0 <= pb_age_j <= max_pullback)
-    signal_valid_now = bool(
-        ctx["signal_entry"][j] and ctx["vol_ok"][j] and levels_ok_close and ext_ok and risk_ok and pb_ok
-    )
+    signal_valid_now = bool(ctx["signal_entry"][j] and ctx["vol_ok"][j] and levels_ok_close)
 
     out.update({
         "eval_close": close_j, "eval_sl": sl_j, "eval_ref_high": ref_j,
@@ -776,14 +772,8 @@ def _evaluate_one(rec: dict[str, Any], ctx: Optional[dict[str, Any]], data_error
             reason.append("signal_entry yok")
         if not bool(ctx["vol_ok"][j]):
             reason.append("hacim filtresi")
-        if not pb_ok:
-            reason.append(f"geri çekilme yaşı {pb_age_j} (≤{max_pullback} değil)")
-        if not ext_ok:
-            reason.append(f"tepe aşımı %{ext_close:.2f} (≤%{max_ext:g} değil)" if ext_close is not None else "tepe aşımı yok")
-        if not risk_ok:
-            reason.append(f"SL riski %{risk_close:.2f} (≤%{max_risk:g} değil)" if risk_close is not None else "SL riski yok")
         if not levels_ok_close:
-            reason.append("seviye/risk şartı")
+            reason.append("SL seviyesi geçersiz (onaylı dip yok veya girişin altında değil)")
         notes.append("Güncel seride sinyal doğrulanamadı (" + ", ".join(reason) + ")")
 
     # Değerlendirmede kullanılacak seviyeler: güncel seri; yoksa rapor (ölçek uyuyorsa)
@@ -798,37 +788,25 @@ def _evaluate_one(rec: dict[str, Any], ctx: Optional[dict[str, Any]], data_error
     out["sl_used"] = sl_used
 
     n = ctx["n"]
-    if j >= n - 1:
-        out["status"] = "BEKLIYOR"
-        out["exit_reason"] = None
-        notes.append("Sinyal son kapanmış barda; giriş bir sonraki barın açılışında oluşacak")
-        out["note"] = "; ".join(notes)
-        return out
-
-    entry_idx = j + 1
-    fill = float(ctx["open"][entry_idx])
+    # Giriş: sinyal barının kapanışından (close).
+    entry_idx = j
+    fill = close_j
     out["entry_time"] = _fmt_ts_at(ctx, entry_idx)
     out["entry_price"] = _f(fill)
     out["risk_pct"] = _f((fill - sl_used) / fill * 100.0) if (sl_used is not None and fill > 0) else None
 
-    levels_ok, rr_plan = Tarama._levels_valid(
-        fill, sl_used if sl_used is not None else float("nan"),
-        ref_used if ref_used is not None else float("nan"),
-        float(params["MIN_RR"]), float(params["MIN_RISK_PCT"]) / 100.0,
-    )
-    if not levels_ok:
+    if sl_used is None:
         out["status"] = "GECERSIZ"
-        if sl_used is None:
-            notes.append("SL seviyesi yok; giriş geçersiz")
-        elif not (sl_used < fill):
-            notes.append(f"Giriş seviyeleri geçersiz: giriş {fill:.2f} ≤ SL {sl_used:.2f}")
-        else:
-            risk_frac = (fill - sl_used) / fill * 100.0
-            notes.append(f"Giriş seviyeleri geçersiz: risk %{risk_frac:.2f} < min %{float(params['MIN_RISK_PCT']):g}")
+        notes.append("SL seviyesi yok; giriş geçersiz")
+        out["note"] = "; ".join(notes)
+        return out
+    if not (sl_used < fill):
+        out["status"] = "GECERSIZ"
+        notes.append(f"Giriş seviyeleri geçersiz: giriş {fill:.2f} ≤ SL {sl_used:.2f}")
         out["note"] = "; ".join(notes)
         return out
 
-    # Strateji sonucu: giriş barı dahil kapanış bazlı SL / MOST aşağı kesişimi çıkışı
+    # Strateji sonucu: giriş sinyal barı kapanışından; çıkış kapanış bazlı SL / MOST aşağı kesişimi
     close = ctx["close"]
     cross_down = ctx["cross_down"]
     exit_idx: Optional[int] = None
@@ -860,8 +838,8 @@ def _evaluate_one(rec: dict[str, Any], ctx: Optional[dict[str, Any]], data_error
     out["pnl_pct"] = _f((exit_price / fill - 1.0) * 100.0)
     out["r_mult"] = _f((exit_price - fill) / (fill - sl_used)) if (fill - sl_used) > 0 else None
 
-    hi_slice = ctx["high"][entry_idx:end_idx + 1]
-    lo_slice = ctx["low"][entry_idx:end_idx + 1]
+    hi_slice = ctx["high"][entry_idx + 1:end_idx + 1]
+    lo_slice = ctx["low"][entry_idx + 1:end_idx + 1]
     if hi_slice.size:
         out["mfe_pct"] = _f((float(np.max(hi_slice)) / fill - 1.0) * 100.0)
         out["mae_pct"] = _f((float(np.min(lo_slice)) / fill - 1.0) * 100.0)
@@ -922,10 +900,8 @@ def evaluate_records(
             interval = str(scan_cfg["TIMEFRAMES"][tf]["interval"])
             try:
                 df = Tarama._drop_partial_last_bar(raw_df, interval)
-                if len(df) < int(scan_cfg["MIN_BARS"]):
-                    contexts[(scan_id, tf, ticker)] = (
-                        None, f"yetersiz bar ({len(df)} < {int(scan_cfg['MIN_BARS'])})"
-                    )
+                if len(df) == 0:
+                    contexts[(scan_id, tf, ticker)] = (None, "veri yok")
                 else:
                     contexts[(scan_id, tf, ticker)] = (_build_context(df, tf, scan_cfg), None)
             except Exception as exc:
@@ -2187,12 +2163,8 @@ def build_dashboard(
         f'<span class="pill">Tarama 2 · ZZBG 1h <b>D{int(z2_1h["depth"])}/Dev{float(z2_1h["deviation_ticks"]):g}/B{int(z2_1h["backstep"])}</b></span>',
         f'<span class="pill">MOST <b>EMA({int(c1["MOST_PERIOD"])}, %{float(c1["MOST_PERCENT"]):g})</b></span>',
         f'<span class="pill">Hacim <b>SMA({int(c1["VOL_MA_PERIOD"])}) üstü</b></span>',
-        f'<span class="pill">Geri Çekilme <b>≤ {int(c1.get("MAX_PULLBACK_BARS", 50))} bar</b></span>',
-        f'<span class="pill">Tepe Aşım <b>≤ %{float(c1.get("MAX_EXT_PCT", 8.0)):g}</b></span>',
-        f'<span class="pill">Risk <b>≤ %{float(c1.get("MAX_RISK_PCT", 12.0)):g}</b></span>',
-        f'<span class="pill">Min Risk <b>%{float(c1["MIN_RISK_PCT"]):g}</b></span>',
         '<span class="pill">Giriş <b>tepe onayı → MOST aşağı → MOST yukarı kesişimi</b></span>',
-        '<span class="pill">Emir <b>sonraki bar açılışı</b></span>',
+        '<span class="pill">Emir <b>sinyal barı kapanışı</b></span>',
         '<span class="pill">Çıkış <b>Close &lt; SL veya MOST aşağı kesişimi</b></span>',
         '<span class="pill ok">Maliyet modeli yok</span>',
     ])
@@ -2207,12 +2179,7 @@ def build_dashboard(
         "params": {
             "ZIGZAG_DEV": cfg["ZIGZAG_DEV"], "MOST_PERIOD": cfg["MOST_PERIOD"],
             "MOST_PERCENT": cfg["MOST_PERCENT"], "USE_VOL_FILTER": cfg["USE_VOL_FILTER"],
-            "VOL_MA_PERIOD": cfg["VOL_MA_PERIOD"], "MIN_RR": cfg["MIN_RR"],
-            "MIN_RISK_PCT": cfg["MIN_RISK_PCT"],
-            "USE_PULLBACK_RULE": cfg.get("USE_PULLBACK_RULE", True),
-            "MAX_PULLBACK_BARS": cfg.get("MAX_PULLBACK_BARS", 50),
-            "MAX_EXT_PCT": cfg.get("MAX_EXT_PCT", 8.0),
-            "MAX_RISK_PCT": cfg.get("MAX_RISK_PCT", 12.0),
+            "VOL_MA_PERIOD": cfg["VOL_MA_PERIOD"],
         },
         "scanners": {
             sid: {
@@ -2260,8 +2227,8 @@ def build_dashboard(
     ayrı tutulur. Her hisse için yfinance'ten taze düzeltilmiş (auto_adjust) veri indirilir. Sinyal barı ve seviyeler (SL, referans tepe,
     MOST) raporun tarayıcı motoruyla güncel seride yeniden hesaplanır; rapor değeriyle fark varsa Not sütununda gösterilir. Strateji girişi: onaylı tepenin
     yukarı kırılması (tepe onayı) → MOST aşağı kesişimi (geri çekilme) → MOST yukarı kesişimi ve sinyal barı kapanışının onaylı tepenin üzerinde olması;
-    ek filtreler geri çekilme yaşı ≤ 50 bar, tepe aşımı ≤ %8 ve SL riski ≤ %12. Strateji sonucu backtest ile aynı
-    kuralları kullanır: giriş sinyalden sonraki barın açılışından; çıkış Close &lt; SL ise o bar kapanışından (SL), MOST aşağı
+    tek eleme hacim filtresidir (SMA 20 üstü); geri çekilme yaşı, tepe aşımı, risk sınırı ve min bar filtresi yoktur. Strateji sonucu backtest ile aynı
+    kuralları kullanır: giriş sinyal barının kapanışından; çıkış Close &lt; SL ise o bar kapanışından (SL), MOST aşağı
     kesişiminde o bar kapanışından (MOST Aşağı). Sabit kâr hedefi ve maliyet yoktur. Kapanmayan pozisyon son kapanmış barın
     kapanışıyla <b>Açık</b> olarak işaretlenir. Ufuk getirileri giriş barından itibaren +1/+3/+5/+10/+20 bar (1h'de +24 bar)
     kapanışa göre, MFE/MAE ise giriş sonrası en yüksek/en düşük fiyata göre hesaplanır. Yatırım tavsiyesi değildir.

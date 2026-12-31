@@ -9,8 +9,7 @@ Tek veri indirmesiyle aynı seriden iki tarama profili çalıştırır:
 * Tarama 1: klasik ZigZag %4 + MOST EMA(8, %1.5)
 * Tarama 2: ZZBG (1d D9/Dev60/B9, 1h D27/Dev135/B4) + MOST EMA(8, %1.5)
 
-Ortak canlı ayarlar: hacim SMA(20) üstü, MIN_RISK_PCT=0.1, MIN_RR=0,
-MIN_BARS=60, AUTO_ADJUST=True.
+Ortak canlı ayarlar: hacim SMA(20) üstü, AUTO_ADJUST=True.
 
 Sinyal tanımı (backtest ile birebir aynıdır)
 --------------------------------------------
@@ -20,9 +19,9 @@ Sinyal tanımı (backtest ile birebir aynıdır)
 3) Geri çekilme sonrası MOST yukarı kesişimi (exmov > most) ve sinyal barı
    kapanışının yine onaylı tepenin (last_high) üzerinde olması giriş sinyalidir.
 4) Hacim filtresi: sinyal barında Volume > SMA(Volume, 20).
-5) Filtreler: geri çekilme en fazla MAX_PULLBACK_BARS (50) bar; kapanış onaylı
-   tepeyi en fazla MAX_EXT_PCT (%8) aşmış; onaylı dip (last_low) girişin altında
-   ve risk en fazla MAX_RISK_PCT (%12), en az MIN_RISK_PCT (%0.1) olmalı.
+5) SL seviyesi onaylı diptir (last_low) ve girişin (sinyal barı kapanışı)
+   altında olmalıdır. Başka eleme filtresi yoktur; giriş sinyal barı
+   kapanışından yapılır.
 Tüm indikatörler nedenseldir; yalnızca kapanmış barlar kullanılır
 (kapanmamış son bar düşürülür).
 
@@ -116,13 +115,6 @@ COMMON_CFG: dict[str, Any] = {
     "MOST_PERCENT": 1.5,
     "USE_VOL_FILTER": True,
     "VOL_MA_PERIOD": 20,
-    "MIN_RR": 0.0,
-    "MIN_RISK_PCT": 0.1,
-    "USE_PULLBACK_RULE": True,
-    "MAX_PULLBACK_BARS": 50,
-    "MAX_EXT_PCT": 8.0,
-    "MAX_RISK_PCT": 12.0,
-    "MIN_BARS": 60,
     "AUTO_ADJUST": True,
     "CHUNK_SIZE": 80,
     "DOWNLOAD_WORKERS": 4,
@@ -994,32 +986,12 @@ def compute_signal_state(
     return signal_entry, armed_active, armed_age, pullback_age
 
 
-def _levels_valid(
-    fill: float, sl: float, ref_high: float, min_rr: float, min_risk_frac: float
-) -> tuple[bool, float]:
-    """Giriş seviyeleri sağlıklı mı? Dönüş: (geçerli, ref R:R)."""
-    if not (np.isfinite(fill) and np.isfinite(sl)):
-        return False, float("nan")
-    if not (sl < fill):
-        return False, float("nan")
-    risk = fill - sl
-    if risk < fill * min_risk_frac:
-        return False, float("nan")
-    if np.isfinite(ref_high) and ref_high > fill:
-        rr = (ref_high - fill) / risk
-    else:
-        rr = float("nan")
-    if min_rr > 0.0 and not (np.isfinite(rr) and rr >= min_rr):
-        return False, float("nan")
-    return True, float(rr)
-
-
 def evaluate_ticker(
     df: pd.DataFrame, ticker: str, tf: str, cfg: dict[str, Any]
 ) -> Optional[dict[str, Any]]:
     """Bir hissenin son kapanmış barı için sinyal durumunu değerlendirir."""
     n = len(df)
-    if n < int(cfg["MIN_BARS"]):
+    if n == 0:
         return None
     close = df["Close"].to_numpy(dtype=np.float64)
     high = df["High"].to_numpy(dtype=np.float64)
@@ -1054,36 +1026,16 @@ def evaluate_ticker(
         close, last_high, cross_up, cross_down
     )
 
-    min_rr = float(cfg["MIN_RR"])
-    min_risk_frac = float(cfg["MIN_RISK_PCT"]) / 100.0
-    use_pullback_rule = bool(cfg.get("USE_PULLBACK_RULE", True))
-    max_pullback = int(cfg.get("MAX_PULLBACK_BARS", 50))
-    max_ext = float(cfg.get("MAX_EXT_PCT", 8.0))
-    max_risk = float(cfg.get("MAX_RISK_PCT", 12.0))
-
-    def entry_filters_ok(i: int) -> bool:
-        lh_i = last_high[i]
-        ll_i = last_low[i]
-        if not (np.isfinite(lh_i) and lh_i > 0.0 and np.isfinite(ll_i) and close[i] > 0.0):
-            return False
-        if use_pullback_rule:
-            pb_i = int(pullback_age_arr[i])
-            if pb_i < 0 or pb_i > max_pullback:
-                return False
-        ext_i = (close[i] / lh_i - 1.0) * 100.0
-        if ext_i > max_ext + 1e-9:
-            return False
-        risk_i = (close[i] - ll_i) / close[i] * 100.0
-        if risk_i > max_risk + 1e-9:
-            return False
-        return True
-
     def valid_signal_at(i: int) -> tuple[bool, float]:
         if not bool(signal_entry[i] and vol_ok_arr[i]):
             return False, float("nan")
-        if not entry_filters_ok(i):
+        # Yapısal SL şartı: onaylı dip mevcut ve girişin (sinyal kapanışı) altında.
+        ll_i = last_low[i]
+        if not (np.isfinite(ll_i) and np.isfinite(close[i]) and close[i] > 0.0 and ll_i < close[i]):
             return False, float("nan")
-        return _levels_valid(close[i], last_low[i], last_high[i], min_rr, min_risk_frac)
+        lh_i = last_high[i]
+        rr = (lh_i - close[i]) / (close[i] - ll_i) if (np.isfinite(lh_i) and lh_i > close[i]) else float("nan")
+        return True, float(rr)
 
     i = n - 1
     now_valid, now_rr = valid_signal_at(i)
@@ -1286,8 +1238,8 @@ def scan_timeframe(
         for sid, cfg in scan_cfgs.items():
             state = out[sid]
             info = state["info"]
-            if len(df) < int(cfg["MIN_BARS"]):
-                state["failures"][t] = f"yetersiz bar ({len(df)} < {int(cfg['MIN_BARS'])})"
+            if len(df) == 0:
+                state["failures"][t] = "veri yok"
                 info["insufficient"] += 1
                 continue
             try:
@@ -1296,7 +1248,7 @@ def scan_timeframe(
                 state["failures"][t] = f"değerlendirme hatası: {exc}"
                 row = None
             if row is None:
-                state["failures"].setdefault(t, "yetersiz bar")
+                state["failures"].setdefault(t, "değerlendirme başarısız")
                 info["insufficient"] += 1
             else:
                 state["rows"][t] = row
@@ -1478,7 +1430,7 @@ def _render_tf_tab(
       {_table(recent_headers, recent_rows, f"recent-{scan_id}-{tf}")}
 
       <h2>{tf_label} — İzleme Listesi (Kırılım Aktif, MOST Aşağı Kesmesi / Yukarı Kesişimi Bekleniyor) <span class="badge muted">{len(watch)}</span></h2>
-      <p class="hint">Close onaylı {engine_label} tepesini yukarı kırdı; MOST aşağı kesmesi (geri çekilme) sonrası yukarı kesişimi ve tepe üzeri kapanış sinyali tetikleyecek. Geri çekilme yaşı {max(int(cfg.get("MAX_PULLBACK_BARS", 50)), 0)} barı, tepe aşımı %{float(cfg.get("MAX_EXT_PCT", 8.0)):g}'yi, SL riski %{float(cfg.get("MAX_RISK_PCT", 12.0)):g}'yi aşan adaylar elenir.</p>
+      <p class="hint">Close onaylı {engine_label} tepesini yukarı kırdı; MOST aşağı kesmesi (geri çekilme) sonrası yukarı kesişimi ve tepe üzeri kapanış sinyali tetikleyecek. Sinyal barında hacim SMA({int(cfg['VOL_MA_PERIOD'])}) üzerinde olmalı; başka eleme filtresi yoktur.</p>
       {_table(watch_headers, watch_rows, f"watch-{scan_id}-{tf}")}
 
       <details class="fail-box">
@@ -1531,11 +1483,7 @@ def _scan_param_pills(cfg: dict[str, Any]) -> str:
     pills.extend([
         f'<span class="pill">MOST <b>EMA({int(cfg["MOST_PERIOD"])}, %{float(cfg["MOST_PERCENT"]):g})</b></span>',
         f'<span class="pill">Hacim <b>SMA({int(cfg["VOL_MA_PERIOD"])}) üstü</b></span>',
-        f'<span class="pill">Geri Çekilme <b>≤ {int(cfg.get("MAX_PULLBACK_BARS", 50))} bar</b></span>',
-        f'<span class="pill">Tepe Aşım <b>≤ %{float(cfg.get("MAX_EXT_PCT", 8.0)):g}</b></span>',
-        f'<span class="pill">Risk <b>≤ %{float(cfg.get("MAX_RISK_PCT", 12.0)):g}</b></span>',
-        f'<span class="pill">Min Risk <b>%{float(cfg["MIN_RISK_PCT"]):g}</b></span>',
-        '<span class="pill ok">Giriş: tepe onayı → MOST aşağı kesişimi → MOST yukarı kesişimi</span>',
+        '<span class="pill ok">Giriş: tepe onayı → MOST aşağı kesişimi → MOST yukarı kesişimi (sinyal barı kapanışı)</span>',
     ])
     return "\n      ".join(pills)
 
@@ -1547,12 +1495,10 @@ def _rule_note(cfg: dict[str, Any]) -> str:
     return (
         f"<b>Sinyal kuralı:</b> Close, onaylı {engine_label} tepesini (last_high) yukarı kırar → tepe onaylanır. "
         "MOST aşağı kesmesi (exmov &lt; most) beklenir; geri çekilme sonrası MOST yukarı kesişimi (exmov &gt; most) "
-        "ve sinyal barı kapanışının onaylı tepenin üzerinde olması giriş sinyalidir. "
-        f"Filtreler: geri çekilme en fazla {int(cfg.get('MAX_PULLBACK_BARS', 50))} bar; kapanış onaylı tepeyi en fazla "
-        f"%{float(cfg.get('MAX_EXT_PCT', 8.0)):g} aşmış; onaylı {dip_label} (SL) girişin altında, risk en fazla "
-        f"%{float(cfg.get('MAX_RISK_PCT', 12.0)):g} ve en az %{float(cfg['MIN_RISK_PCT']):g}. Sinyal barında hacim "
-        f"SMA({int(cfg['VOL_MA_PERIOD'])}) üzerinde olmalı. Sinyaller kapanmış bar üzerinden üretilir; emir mantığında "
-        "giriş bir sonraki barın açılışından yapılabilir."
+        "ve sinyal barı kapanışının onaylı tepenin üzerinde olması giriş sinyalidir. Sinyal barında hacim "
+        f"SMA({int(cfg['VOL_MA_PERIOD'])}) üzerinde olmalı. Onaylı {dip_label} (SL) girişin altında olmalıdır; "
+        "ek eleme filtresi (geri çekilme yaşı, tepe aşımı, risk sınırı, min bar) yoktur. "
+        "Giriş sinyal barı kapanışından yapılır."
     )
 
 
@@ -1624,8 +1570,7 @@ def _build_scan_payload(
     payload_params: dict[str, Any] = {
         k: cfg[k]
         for k in (
-            "MOST_PERIOD", "MOST_PERCENT", "USE_VOL_FILTER", "VOL_MA_PERIOD", "MIN_RR", "MIN_RISK_PCT",
-            "USE_PULLBACK_RULE", "MAX_PULLBACK_BARS", "MAX_EXT_PCT", "MAX_RISK_PCT",
+            "MOST_PERIOD", "MOST_PERCENT", "USE_VOL_FILTER", "VOL_MA_PERIOD",
         )
         if k in cfg
     }
@@ -1988,11 +1933,7 @@ def build_html_report(
     param_pills_list.extend([
         f'<span class="pill">MOST <b>EMA({int(c0["MOST_PERIOD"])}, %{float(c0["MOST_PERCENT"]):g})</b></span>',
         f'<span class="pill">Hacim <b>SMA({int(c0["VOL_MA_PERIOD"])}) üstü</b></span>',
-        f'<span class="pill">Geri Çekilme <b>≤ {int(c0.get("MAX_PULLBACK_BARS", 50))} bar</b></span>',
-        f'<span class="pill">Tepe Aşım <b>≤ %{float(c0.get("MAX_EXT_PCT", 8.0)):g}</b></span>',
-        f'<span class="pill">Risk <b>≤ %{float(c0.get("MAX_RISK_PCT", 12.0)):g}</b></span>',
-        f'<span class="pill">Min Risk <b>%{float(c0["MIN_RISK_PCT"]):g}</b></span>',
-        '<span class="pill ok">Giriş: tepe onayı → MOST aşağı kesişimi → MOST yukarı kesişimi</span>',
+        '<span class="pill ok">Giriş: tepe onayı → MOST aşağı kesişimi → MOST yukarı kesişimi (sinyal barı kapanışı)</span>',
     ])
     param_pills = "\n    ".join(param_pills_list)
 
