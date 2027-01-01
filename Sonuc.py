@@ -23,14 +23,19 @@ Değerlendirme
 * Sinyal barı ve seviyeler taze seride Tarama.py'nin indikatörleriyle
   (compute_most / compute_zigzag / compute_signal_state) yeniden hesaplanır;
   split/temettü sonrası rapor değeriyle fark varsa kayıtta not edilir.
-* Strateji sonucu (backtest kuralları): giriş sinyal barının kapanışından
-  (close); çıkış Close < SL ise o bar kapanışından (SL), ya da MOST aşağı
-  kesişiminde o bar kapanışından (MOST_DOWN). Geri çekilme yaşı, tepe aşımı,
-  risk sınırı ve min bar filtresi yoktur; tek eleme hacim filtresi (SMA 20
-  üstü) ve yapısal SL şartıdır (onaylı tepeyi oluşturan yükselişin dibi
-  girişin altında). Sabit kâr hedefi
-  ve maliyet yoktur. Kapanmayan pozisyon son kapanmış barın kapanışıyla "AÇIK"
-  olarak işaretlenir ve anlık P/L hesaplanır.
+* Strateji sonucu zaman dilimine göre iki backtest kombinasyonuyla aynıdır
+  (STRATEGY_BY_TF: 1d_high52__be_1.5__equal ve
+  scan1__atr_trail_2.5__score_exp_045):
+  1d → giriş iki taramada 52 hafta zirvesine yakınlık Close / 252g High >= %90;
+       High >= giriş + 1.5R olunca stop girişe taşınır (BE), sonra Close < SL →
+       SL, BE tetiklendiyse Close <= giriş → BE, ya da MOST aşağı → MOST_DOWN.
+  1h → giriş yalnızca Tarama 1'de (trend/52H giriş filtresi yok); +1R sonrası
+       stop = max(SL, giriş, en yüksek - 2.5*ATR(14)) iz takibi devreye girer,
+       Close < SL → SL, stop altı → TRAIL, MOST aşağı → MOST_DOWN; boyutlandırma
+       exp(0.45 * skor), skor 5 ikili koşulun toplamıdır (0-5).
+  Giriş sinyal barının kapanışından (close); yapısal SL, onaylı tepeyi oluşturan
+  yükselişin dibi olmalıdır. Sabit kâr hedefi ve maliyet yoktur. Kapanmayan
+  pozisyon son kapanmış barın kapanışıyla "AÇIK" olarak işaretlenir.
 * Ufuk getirileri: giriş barından itibaren +1, +3, +5, +10, +20 bar (1h'de
   +1, +3, +5, +10, +24 bar) kapanışa göre; ayrıca MFE (% en yüksek lehte) ve
   MAE (% en düşük aleyhte) hesaplanır.
@@ -105,6 +110,8 @@ STATUS_LABELS: dict[str, str] = {
     "ACIK": "Açık",
     "SL": "SL",
     "MOST_DOWN": "MOST Aşağı",
+    "BE": "BE (Başabaş)",
+    "TRAIL": "ATR İz Takip",
     "BEKLIYOR": "Bekliyor",
     "GECERSIZ": "Geçersiz",
     "VERI_YOK": "Veri yok",
@@ -612,10 +619,21 @@ def _build_context(df: pd.DataFrame, tf: str, cfg: dict[str, Any]) -> dict[str, 
         .mean()
         .to_numpy(dtype=np.float64)
     )
-    vol_ok = (volume > vol_sma) if bool(cfg["USE_VOL_FILTER"]) else np.ones(n, dtype=bool)
     signal_entry, bos_active, bos_age_arr, pullback_age_arr = Tarama.compute_signal_state(
         close, last_high, cross_up, cross_down
     )
+    high52_pos = Tarama.compute_high52_pos(
+        high, close,
+        int(cfg.get("HIGH52_LOOKBACK", 252)),
+        int(cfg.get("HIGH52_MIN_PERIODS", 60)),
+    )
+    trend_long = Tarama.compute_trend_long(close)
+    rsi14 = Tarama.compute_rsi(close)
+    atr14 = Tarama.compute_atr(high, low, close)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        vol_ratio_arr = volume / vol_sma
+        atr_pct = atr14 / close * 100.0
+    score = Tarama.compute_score(trend_long, vol_ratio_arr, high52_pos, rsi14, atr_pct)
 
     idx_str = [Tarama._format_ts(ts, tf) for ts in df.index]
     idx_map: dict[str, int] = {}
@@ -625,9 +643,12 @@ def _build_context(df: pd.DataFrame, tf: str, cfg: dict[str, Any]) -> dict[str, 
         "n": n, "open": open_, "high": high, "low": low, "close": close, "volume": volume,
         "exmov": exmov, "most": most, "cross_up": cross_up, "cross_down": cross_down,
         "last_high": last_high, "last_low": last_low, "sl_low": paired_low,
-        "vol_sma": vol_sma, "vol_ok": vol_ok,
+        "vol_sma": vol_sma,
         "signal_entry": signal_entry, "bos_active": bos_active,
         "bos_age": bos_age_arr, "pullback_age": pullback_age_arr,
+        "high52_pos": high52_pos,
+        "trend_long": trend_long, "rsi_14": rsi14, "atr": atr14, "atr_pct": atr_pct,
+        "vol_ratio": vol_ratio_arr, "score": score,
         "idx_str": idx_str, "idx_map": idx_map,
     }
 
@@ -666,6 +687,9 @@ def _evaluate_one(rec: dict[str, Any], ctx: Optional[dict[str, Any]], data_error
         "report_vol_ratio": _f(rec.get("vol_ratio")), "report_risk_pct": _f(rec.get("risk_pct")),
         "eval_close": None, "eval_sl": None, "eval_ref_high": None, "eval_ref_rr": None,
         "eval_vol_ratio": None, "eval_risk_pct": None, "eval_signal_valid": None,
+        "eval_high52_pos": None, "entry_filter_ok": None, "high52_pos": None,
+        "eval_trend_long": None, "trend_long": None, "eval_rsi_14": None,
+        "eval_atr_pct": None, "eval_score": None, "score": None,
         "entry_time": None, "entry_price": None, "sl_used": None, "risk_pct": None,
         "exit_time": None, "exit_price": None, "exit_reason": None,
         "pnl_pct": None, "r_mult": None, "holding_bars": None, "mfe_pct": None, "mae_pct": None,
@@ -745,12 +769,34 @@ def _evaluate_one(rec: dict[str, Any], ctx: Optional[dict[str, Any]], data_error
     )
     risk_close = ((close_j - sl_j) / close_j * 100.0) if (sl_j is not None and close_j > 0) else None
     ext_close = ((close_j / ref_j - 1.0) * 100.0) if (ref_j is not None and ref_j > 0 and close_j > 0) else None
-    signal_valid_now = bool(ctx["signal_entry"][j] and ctx["vol_ok"][j] and levels_ok_close)
+    high52_j = _f(ctx["high52_pos"][j]) if "high52_pos" in ctx else None
+    rules = Tarama.tf_strategy(params, rec["tf"])
+    scan_id = str(rec.get("scan_id", "tarama1"))
+    entry_scans = tuple(str(x) for x in (rules.get("entry_scans") or ()))
+    entry_scan_ok = bool(rules) and scan_id in entry_scans
+    hmin_raw = rules.get("entry_high52_min")
+    high52_min = float(hmin_raw) if hmin_raw is not None else None
+    trend_j = _f(ctx["trend_long"][j]) if "trend_long" in ctx else None
+    rsi_j = _f(ctx["rsi_14"][j]) if "rsi_14" in ctx else None
+    atr_pct_j = _f(ctx["atr_pct"][j]) if "atr_pct" in ctx else None
+    score_arr = ctx.get("score")
+    score_j = int(score_arr[j]) if (score_arr is not None and j < len(score_arr)) else None
+    high52_ok = (high52_min is None) or (high52_j is not None and high52_j >= high52_min)
+    filter_ok = bool(
+        entry_scan_ok
+        and high52_ok
+        and (not bool(rules.get("entry_trend_long")) or (trend_j is not None and trend_j == 1.0))
+    )
+    signal_valid_now = bool(ctx["signal_entry"][j] and levels_ok_close and filter_ok)
 
     out.update({
         "eval_close": close_j, "eval_sl": sl_j, "eval_ref_high": ref_j,
         "eval_ref_rr": _f(rr_close), "eval_vol_ratio": _f(vol_ratio_j),
         "eval_risk_pct": _f(risk_close), "eval_signal_valid": signal_valid_now,
+        "eval_high52_pos": high52_j, "entry_filter_ok": filter_ok, "high52_pos": high52_j,
+        "eval_trend_long": trend_j, "trend_long": trend_j,
+        "eval_rsi_14": rsi_j, "eval_atr_pct": atr_pct_j,
+        "eval_score": score_j, "score": score_j,
     })
 
     # Rapor değerleriyle karşılaştırma notları (fiyat düzeltmesi / revizyon)
@@ -769,14 +815,31 @@ def _evaluate_one(rec: dict[str, Any], ctx: Optional[dict[str, Any]], data_error
         diff = abs(ref_j - rh) / rh * 100.0
         if diff > 1.0:
             notes.append(f"Rapor Ref Tepe {rh:.2f}, güncel seri {ref_j:.2f} (fark %{diff:.2f})")
+    if not filter_ok:
+        filt_reasons: list[str] = []
+        if not entry_scan_ok:
+            filt_reasons.append(
+                f"bu dilimde giriş yalnızca {Tarama._scan_desc(rules)} kayıtlarında (bu kayıt {scan_id})"
+            )
+        if high52_min is not None:
+            if high52_j is None:
+                filt_reasons.append("52H % hesaplanamadı (yeterli geçmiş yok)")
+            elif high52_j < high52_min:
+                filt_reasons.append(f"52H %{high52_j:.1f} < %{high52_min:g}")
+        if bool(rules.get("entry_trend_long")) and not (trend_j is not None and trend_j == 1.0):
+            if trend_j is None:
+                filt_reasons.append("SMA50/SMA200 hesaplanamadı (yeterli geçmiş yok)")
+            else:
+                filt_reasons.append("SMA50 ≤ SMA200 (trend_long=0)")
+        notes.append("Giriş filtresi dışı: " + "; ".join(filt_reasons or ["kural sağlanmıyor"]))
     if not signal_valid_now:
         reason = []
         if not bool(ctx["signal_entry"][j]):
             reason.append("signal_entry yok")
-        if not bool(ctx["vol_ok"][j]):
-            reason.append("hacim filtresi")
         if not levels_ok_close:
             reason.append("SL seviyesi geçersiz (tepeyi oluşturan yükselişin onaylı dibi yok veya girişin altında değil)")
+        if not filter_ok:
+            reason.append("giriş filtresi sağlanmıyor (" + Tarama._entry_desc(rules) + ")")
         notes.append("Güncel seride sinyal doğrulanamadı (" + ", ".join(reason) + ")")
 
     # Değerlendirmede kullanılacak seviyeler: güncel seri; yoksa rapor (ölçek uyuyorsa)
@@ -809,18 +872,65 @@ def _evaluate_one(rec: dict[str, Any], ctx: Optional[dict[str, Any]], data_error
         out["note"] = "; ".join(notes)
         return out
 
-    # Strateji sonucu: giriş sinyal barı kapanışından; çıkış kapanış bazlı SL / MOST aşağı kesişimi
+    # Strateji sonucu: giriş sinyal barı kapanışından; çıkış kuralı zaman
+    # dilimine göre değişir (backtest _sim_be / _sim_atr_trail ile aynı):
+    #   1d (be): High >= giriş + 1.5R olunca BE tetiklenir; sonra Close < SL → SL,
+    #            BE tetiklendiyse Close <= giriş → BE, MOST aşağı → MOST_DOWN.
+    #   1h (atr_trail): +1R'de iz takip devreye girer; stop = max(SL, giriş,
+    #            en yüksek - 2.5×ATR(14)); sonra Close < SL → SL, stop altı → TRAIL,
+    #            MOST aşağı → MOST_DOWN.
     close = ctx["close"]
+    high = ctx["high"]
     cross_down = ctx["cross_down"]
+    risk = fill - sl_used
     exit_idx: Optional[int] = None
     reason: Optional[str] = None
-    for i in range(entry_idx, n):
-        if close[i] < sl_used:
-            exit_idx, reason = i, "SL"
-            break
-        if bool(cross_down[i]):
-            exit_idx, reason = i, "MOST_DOWN"
-            break
+    mode = str(rules.get("exit", "be"))
+    if mode == "atr_trail":
+        trigger_r = float(rules.get("atr_trail_trigger_r", 1.0))
+        k_atr = float(rules.get("atr_trail_k", 2.5))
+        atr_arr = ctx.get("atr")
+        if atr_arr is None:
+            atr_arr = np.full(n, np.nan, dtype=np.float64)
+        armed = False
+        highest = float(high[entry_idx]) if np.isfinite(high[entry_idx]) else fill
+        stop = sl_used
+        for i in range(entry_idx + 1, n):
+            hi_i = float(high[i]) if np.isfinite(high[i]) else fill
+            if hi_i > highest:
+                highest = hi_i
+            if not armed and hi_i >= fill + trigger_r * risk:
+                armed = True
+            if armed:
+                a_i = float(atr_arr[i]) if (np.isfinite(atr_arr[i]) and atr_arr[i] > 0) else 0.0
+                stop = max(stop, fill, highest - k_atr * a_i)
+            c_i = float(close[i])
+            if c_i < sl_used:
+                exit_idx, reason = i, "SL"
+                break
+            if armed and c_i <= stop:
+                exit_idx, reason = i, "TRAIL"
+                break
+            if bool(cross_down[i]):
+                exit_idx, reason = i, "MOST_DOWN"
+                break
+    else:
+        trigger_r = float(rules.get("breakeven_trigger_r", 1.5))
+        be_trigger = fill + trigger_r * risk
+        armed = False
+        for i in range(entry_idx + 1, n):
+            if not armed and float(high[i]) >= be_trigger:
+                armed = True
+            c_i = float(close[i])
+            if c_i < sl_used:
+                exit_idx, reason = i, "SL"
+                break
+            if armed and c_i <= fill:
+                exit_idx, reason = i, "BE"
+                break
+            if bool(cross_down[i]):
+                exit_idx, reason = i, "MOST_DOWN"
+                break
     is_open = exit_idx is None
     if is_open:
         status = "ACIK"
@@ -832,7 +942,7 @@ def _evaluate_one(rec: dict[str, Any], ctx: Optional[dict[str, Any]], data_error
         exit_price = float(close[end_idx])
     out["status"] = status
     out["is_open"] = bool(status == "ACIK")
-    out["is_closed"] = bool(status in ("SL", "MOST_DOWN"))
+    out["is_closed"] = bool(status in ("SL", "MOST_DOWN", "BE", "TRAIL"))
     out["is_filled"] = bool(out["is_open"] or out["is_closed"])
     out["exit_reason"] = "ACIK" if out["is_open"] else status
     out["exit_time"] = _fmt_ts_at(ctx, end_idx)
@@ -994,6 +1104,8 @@ def _tf_metrics(records: list[dict[str, Any]]) -> dict[str, Any]:
         "median_r": _median([r.get("r_mult") for r in filled]),
         "exit_sl": sum(1 for r in filled if r.get("status") == "SL"),
         "exit_most": sum(1 for r in filled if r.get("status") == "MOST_DOWN"),
+        "exit_be": sum(1 for r in filled if r.get("status") == "BE"),
+        "exit_trail": sum(1 for r in filled if r.get("status") == "TRAIL"),
         "best": _brief(best),
         "worst": _brief(worst),
     }
@@ -1490,6 +1602,8 @@ _DASHBOARD_CSS = """
   --st-acik-txt:#9ecbff; --st-acik-bg:rgba(78,161,255,.12); --st-acik-line:rgba(78,161,255,.35);
   --st-sl-txt:#ff9a92; --st-sl-bg:rgba(248,81,73,.12); --st-sl-line:rgba(248,81,73,.35);
   --st-most-txt:#f0c36d; --st-most-bg:rgba(210,153,34,.12); --st-most-line:rgba(210,153,34,.35);
+  --st-be-txt:#9be9c9; --st-be-bg:rgba(63,185,80,.12); --st-be-line:rgba(63,185,80,.35);
+  --st-trail-txt:#8fe3ff; --st-trail-bg:rgba(56,189,248,.12); --st-trail-line:rgba(56,189,248,.35);
   --st-bek-txt:#c9d4df; --st-bek-bg:rgba(139,152,165,.12);
   --st-gec-txt:#c9a7ff; --st-gec-bg:rgba(163,113,247,.12); --st-gec-line:rgba(163,113,247,.3);
   --st-veri-txt:#8b98a5; --st-veri-bg:rgba(110,123,138,.12);
@@ -1512,6 +1626,8 @@ _DASHBOARD_CSS = """
   --st-acik-txt:#0550ae; --st-acik-bg:rgba(9,105,218,.10); --st-acik-line:rgba(9,105,218,.30);
   --st-sl-txt:#b42318; --st-sl-bg:rgba(207,34,46,.10); --st-sl-line:rgba(207,34,46,.30);
   --st-most-txt:#8a5a00; --st-most-bg:rgba(154,103,0,.12); --st-most-line:rgba(154,103,0,.30);
+  --st-be-txt:#1a7f37; --st-be-bg:rgba(26,127,55,.10); --st-be-line:rgba(26,127,55,.30);
+  --st-trail-txt:#0b6e99; --st-trail-bg:rgba(14,165,233,.10); --st-trail-line:rgba(14,165,233,.30);
   --st-bek-txt:#3d4a58; --st-bek-bg:rgba(110,123,138,.12);
   --st-gec-txt:#6639ba; --st-gec-bg:rgba(130,80,223,.12); --st-gec-line:rgba(130,80,223,.30);
   --st-veri-txt:#5a6978; --st-veri-bg:rgba(110,123,138,.10);
@@ -1581,6 +1697,8 @@ td.note-cell { text-align:left; white-space:normal; min-width:220px; max-width:4
 .st-ACIK { color:var(--st-acik-txt); background:var(--st-acik-bg); border-color:var(--st-acik-line); }
 .st-SL { color:var(--st-sl-txt); background:var(--st-sl-bg); border-color:var(--st-sl-line); }
 .st-MOST_DOWN { color:var(--st-most-txt); background:var(--st-most-bg); border-color:var(--st-most-line); }
+.st-BE { color:var(--st-be-txt); background:var(--st-be-bg); border-color:var(--st-be-line); }
+.st-TRAIL { color:var(--st-trail-txt); background:var(--st-trail-bg); border-color:var(--st-trail-line); }
 .st-BEKLIYOR { color:var(--st-bek-txt); background:var(--st-bek-bg); }
 .st-GECERSIZ { color:var(--st-gec-txt); background:var(--st-gec-bg); border-color:var(--st-gec-line); }
 .st-VERI_YOK { color:var(--st-veri-txt); background:var(--st-veri-bg); }
@@ -1675,6 +1793,8 @@ def _card_stats(records: list[dict[str, Any]]) -> dict[str, Any]:
         "open_worst": min(open_rets) if open_rets else None,
         "most_exits": sum(1 for r in closed if r.get("status") == "MOST_DOWN"),
         "stop_exits": sum(1 for r in closed if r.get("status") == "SL"),
+        "be_exits": sum(1 for r in closed if r.get("status") == "BE"),
+        "trail_exits": sum(1 for r in closed if r.get("status") == "TRAIL"),
     }
 
 
@@ -1709,7 +1829,7 @@ def _cards_html(records: list[dict[str, Any]]) -> str:
         f'<div class="card blue"><div class="k">Açık Pozisyon</div><div class="v">{st["open"]}</div>'
         '<div class="n">Hâlâ devam eden sinyaller</div></div>'
         f'<div class="card"><div class="k">Kapanan İşlem</div><div class="v">{st["closed"]}</div>'
-        f'<div class="n">MOST {st["most_exits"]} · Stop {st["stop_exits"]}</div></div>'
+        f'<div class="n">MOST {st["most_exits"]} · Stop {st["stop_exits"]} · BE {st["be_exits"]} · İz Takip {st["trail_exits"]}</div></div>'
         f'<div class="card {win_cls}"><div class="k">Kazanma Oranı (Kapanan)</div>'
         f'<div class="v">{win_rate}</div>'
         f'<div class="n">{st["wins"]} kazanan / {st["losses"]} kaybeden</div></div>'
@@ -1753,7 +1873,7 @@ _DASHBOARD_JS = r"""
   syncTheme();
   var D = window.__SONUC__ || {};
   var recs = D.records || [];
-  var statusLabels = {ACIK:'Açık', SL:'SL', MOST_DOWN:'MOST Aşağı', BEKLIYOR:'Bekliyor', GECERSIZ:'Geçersiz', VERI_YOK:'Veri yok'};
+  var statusLabels = {ACIK:'Açık', SL:'SL', MOST_DOWN:'MOST Aşağı', BE:'BE (Başabaş)', TRAIL:'ATR İz Takip', BEKLIYOR:'Bekliyor', GECERSIZ:'Geçersiz', VERI_YOK:'Veri yok'};
   function esc(s) {
     return String(s === null || s === undefined ? '' : s)
       .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
@@ -1804,6 +1924,9 @@ _DASHBOARD_JS = r"""
     {key:'mae_pct', label:'MAE %', type:'num', render:function(r){ return pctCell(r.mae_pct); }},
     {key:'vol_ratio', label:'Hacim/SMA', type:'num', render:function(r){ return numCell(r.vol_ratio, 2, 'x'); }},
     {key:'risk_pct', label:'SL Mesafe %', type:'num', render:function(r){ return numCell(r.risk_pct, 2, '%'); }},
+    {key:'high52_pos', label:'52H %', type:'num', render:function(r){ return numCell(r.high52_pos, 1, '%'); }},
+    {key:'trend_long', label:'Trend', type:'num', render:function(r){ return numCell(r.trend_long, 0); }},
+    {key:'score', label:'Skor', type:'num', render:function(r){ return numCell(r.score, 0); }},
     {key:'ref_rr', label:'Ref R:R', type:'num', render:function(r){ return numCell(r.ref_rr, 2); }},
     {key:'ref_high', label:'Ref Tepe', type:'num', render:function(r){ return numCell(r.ref_high, 2); }},
     {key:'report_close', label:'Rapor Kapanış', type:'num', render:function(r){ return numCell(r.report_close, 2); }},
@@ -2070,6 +2193,8 @@ def build_dashboard(
         <option value="ACIK">Açık</option>
         <option value="SL">SL</option>
         <option value="MOST_DOWN">MOST Aşağı</option>
+        <option value="BE">BE (Başabaş)</option>
+        <option value="TRAIL">ATR İz Takip</option>
         <option value="BEKLIYOR">Bekliyor</option>
         <option value="GECERSIZ">Geçersiz</option>
         <option value="VERI_YOK">Veri yok</option>
@@ -2177,17 +2302,30 @@ def build_dashboard(
     c2 = SCANNER_CONFIGS["tarama2"]
     z2_1d = c2["ZZBG_PARAMS"]["1d"]
     z2_1h = c2["ZZBG_PARAMS"]["1h"]
+    r1 = Tarama.tf_strategy(c1, "1d")
+    rh = Tarama.tf_strategy(c1, "1h")
     params_pills = "".join([
         f'<span class="pill">Tarama 1 · ZigZag <b>%{float(c1["ZIGZAG_DEV"]):g}</b></span>',
         f'<span class="pill">Tarama 2 · ZZBG 1d <b>D{int(z2_1d["depth"])}/Dev{float(z2_1d["deviation_ticks"]):g}/B{int(z2_1d["backstep"])}</b></span>',
         f'<span class="pill">Tarama 2 · ZZBG 1h <b>D{int(z2_1h["depth"])}/Dev{float(z2_1h["deviation_ticks"]):g}/B{int(z2_1h["backstep"])}</b></span>',
         f'<span class="pill">MOST <b>EMA({int(c1["MOST_PERIOD"])}, %{float(c1["MOST_PERCENT"]):g})</b></span>',
-        f'<span class="pill">Hacim <b>SMA({int(c1["VOL_MA_PERIOD"])}) üstü</b></span>',
         '<span class="pill">Giriş <b>tepe onayı → MOST aşağı → MOST yukarı kesişimi</b></span>',
+        f'<span class="pill ok">Giriş filtresi <b>1d: {_esc(Tarama._entry_desc(r1))} · 1h: {_esc(Tarama._entry_desc(rh))}</b></span>',
         '<span class="pill">Emir <b>sinyal barı kapanışı</b></span>',
-        '<span class="pill">Çıkış <b>Close &lt; SL veya MOST aşağı kesişimi</b></span>',
-        '<span class="pill ok">Maliyet modeli yok</span>',
+        f'<span class="pill">Çıkış <b>1d: {_esc(Tarama._exit_desc(r1))} · 1h: {_esc(Tarama._exit_desc(rh))}</b></span>',
+        f'<span class="pill ok">Boyutlandırma <b>1d: {_esc(Tarama._sizing_desc(r1))} · 1h: {_esc(Tarama._sizing_desc(rh))}</b></span>',
+        '<span class="pill">Maliyet modeli yok</span>',
     ])
+    rules_note = (
+        "Zaman dilimine özel kurallar: "
+        f"<b>1d</b> girişi <b>{_esc(Tarama._entry_desc(r1))}</b>, çıkış {_esc(Tarama._exit_desc(r1))}, "
+        f"boyutlandırma {_esc(Tarama._sizing_desc(r1))}. "
+        f"<b>1h</b> girişi <b>{_esc(Tarama._entry_desc(rh))}</b> (Tarama 2 saatlik kayıtları giriş filtresi dışıdır), "
+        f"çıkış {_esc(Tarama._exit_desc(rh))} "
+        f"(stop = max(SL, giriş, en yüksek − {float(rh.get('atr_trail_k', 2.5)):g}×ATR(14)); iz takip "
+        f"+{float(rh.get('atr_trail_trigger_r', 1.0)):g}R'de devreye girer), boyutlandırma {_esc(Tarama._sizing_desc(rh))}; "
+        "skor = (SMA50 &gt; SMA200) + (Hacim/SMA20 &lt; 3) + (52H ≥ %90) + (60 ≤ RSI14 &lt; 70) + (2.5 ≤ ATR14% &lt; 6)."
+    )
     overall_cards = _cards_html(records)
     cards_1d = _cards_html([r for r in records if r["tf"] == "1d"])
     cards_1h = _cards_html([r for r in records if r["tf"] == "1h"])
@@ -2209,8 +2347,14 @@ def build_dashboard(
         "generated_at": generated_at,
         "params": {
             "ZIGZAG_DEV": cfg["ZIGZAG_DEV"], "MOST_PERIOD": cfg["MOST_PERIOD"],
-            "MOST_PERCENT": cfg["MOST_PERCENT"], "USE_VOL_FILTER": cfg["USE_VOL_FILTER"],
+            "MOST_PERCENT": cfg["MOST_PERCENT"],
             "VOL_MA_PERIOD": cfg["VOL_MA_PERIOD"],
+            "ENTRY_TF": cfg.get("ENTRY_TF", "1d"),
+            "ENTRY_HIGH52_MIN": cfg.get("ENTRY_HIGH52_MIN", 90.0),
+            "HIGH52_LOOKBACK": cfg.get("HIGH52_LOOKBACK", 252),
+            "HIGH52_MIN_PERIODS": cfg.get("HIGH52_MIN_PERIODS", 60),
+            "BREAKEVEN_TRIGGER_R": cfg.get("BREAKEVEN_TRIGGER_R", 1.5),
+            "STRATEGY": {tf: dict(Tarama.tf_strategy(cfg, tf)) for tf in ("1d", "1h")},
         },
         "scanners": {
             sid: {
@@ -2258,9 +2402,11 @@ def build_dashboard(
     ayrı tutulur. Her hisse için yfinance'ten taze düzeltilmiş (auto_adjust) veri indirilir. Sinyal barı ve seviyeler (SL, referans tepe,
     MOST) raporun tarayıcı motoruyla güncel seride yeniden hesaplanır; rapor değeriyle fark varsa Not sütununda gösterilir. Strateji girişi: onaylı tepenin
     yukarı kırılması (tepe onayı) → MOST aşağı kesişimi (geri çekilme) → MOST yukarı kesişimi (kapanışın tepe üzerinde olması gerekmez);
-    tek eleme hacim filtresidir (SMA 20 üstü); geri çekilme yaşı, tepe aşımı, risk sınırı ve min bar filtresi yoktur. SL, onaylı tepeyi oluşturan yükselişin dibidir. Strateji sonucu backtest ile aynı
-    kuralları kullanır: giriş sinyal barının kapanışından; çıkış Close &lt; SL ise o bar kapanışından (SL), MOST aşağı
-    kesişiminde o bar kapanışından (MOST Aşağı). Sabit kâr hedefi ve maliyet yoktur. Kapanmayan pozisyon son kapanmış barın
+    hacim koşulu, geri çekilme yaşı, tepe aşımı, risk sınırı ve min bar filtresi yoktur. SL, onaylı tepeyi oluşturan yükselişin dibidir.
+    {rules_note}
+    Strateji sonucu backtest ile aynı kuralları kullanır: giriş sinyal barının kapanışından yapılır;
+    1d'de High ≥ giriş + <b>1.5R</b> olduğunda stop girişe taşınır (BE), 1h'de +1R sonrası 2.5×ATR(14) iz takip stopu devreye girer.
+    Sabit kâr hedefi ve maliyet yoktur. Kapanmayan pozisyon son kapanmış barın
     kapanışıyla <b>Açık</b> olarak işaretlenir. Ufuk getirileri giriş barından itibaren +1/+3/+5/+10/+20 bar (1h'de +24 bar)
     kapanışa göre, MFE/MAE ise giriş sonrası en yüksek/en düşük fiyata göre hesaplanır. Yatırım tavsiyesi değildir.
   </div>
@@ -2390,7 +2536,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         rr = f"{m['avg_r']:+.2f}R" if m["avg_r"] is not None else "—"
         print(
             f"{tf}: {m['total']} sinyal | değerlendirilen: {m['filled']} | kapanan: {m['closed']} "
-            f"(SL {m['exit_sl']}, MOST {m['exit_most']}) | açık: {m['open']} | bekleyen: {m['pending']} "
+            f"(SL {m['exit_sl']}, MOST {m['exit_most']}, BE {m.get('exit_be', 0)}) | açık: {m['open']} | bekleyen: {m['pending']} "
             f"| geçersiz: {m['invalid']} | veri yok: {m['nodata']}"
         )
         print(f"   kazanan / kaybeden: {m['winners']} / {m['losers']} | win rate: {wr} | ort. getiri: {ar} | ort. R: {rr}")

@@ -9,7 +9,7 @@ Tek veri indirmesiyle aynı seriden iki tarama profili çalıştırır:
 * Tarama 1: klasik ZigZag %4 + MOST EMA(8, %1.5)
 * Tarama 2: ZZBG (1d D9/Dev60/B9, 1h D27/Dev135/B4) + MOST EMA(8, %1.5)
 
-Ortak canlı ayarlar: hacim SMA(20) üstü, AUTO_ADJUST=True.
+Ortak canlı ayarlar: AUTO_ADJUST=True.
 
 Sinyal tanımı (backtest ile birebir aynıdır)
 --------------------------------------------
@@ -18,11 +18,19 @@ Sinyal tanımı (backtest ile birebir aynıdır)
 2) MOST aşağı kesmesi beklenir (exmov < most; geri çekilme başlar).
 3) Geri çekilme sonrası MOST yukarı kesişimi (exmov > most) giriş sinyalidir;
    sinyal barı kapanışının onaylı tepenin (last_high) üzerinde olması gerekmez.
-4) Hacim filtresi: sinyal barında Volume > SMA(Volume, 20).
-5) SL seviyesi, onaylı tepeyi (last_high) oluşturan yükselişin onaylı dibidir
+4) SL seviyesi, onaylı tepeyi (last_high) oluşturan yükselişin onaylı dibidir
    (tepe onayı anında eşleşen last_low) ve girişin (sinyal barı kapanışı)
-   altında olmalıdır. Başka eleme filtresi yoktur; giriş sinyal barı
-   kapanışından yapılır.
+   altında olmalıdır. Hacim koşulu yoktur. Giriş kuralları zaman dilimine
+   göre değişir (STRATEGY_BY_TF):
+   * 1d (1d_high52__be_1.5__equal): Tarama 1+2, 52 hafta zirvesine yakınlık
+     Close / 252g High >= %90; çıkış Close < SL, MOST aşağı veya +1.5R
+     sonrası kapanış <= giriş (BE; stop girişe taşınır); eşit ağırlık.
+   * 1h (scan1__atr_trail_2.5__score_exp_045): yalnızca Tarama 1 (trend/52H
+     giriş filtresi yok); +1R sonrası 2.5xATR(14) iz takip stopu
+     (stop = max(SL, giriş, en yüksek - 2.5*ATR14)); çıkış Close < SL,
+     stop altı (TRAIL) veya MOST aşağı; boyut exp(0.45 * skor) = 5 ikili
+     koşulun toplamı (trend, hacim/SMA20 < 3, 52H >= 90, 60 <= RSI14 < 70,
+     2.5 <= ATR14% < 6). Giriş sinyal barı kapanışından yapılır.
 Tüm indikatörler nedenseldir; yalnızca kapanmış barlar kullanılır
 (kapanmamış son bar düşürülür).
 
@@ -111,11 +119,60 @@ CACHE_DEFAULT_DIR = "Veri"
 CACHE_TAIL_PERIODS: dict[str, str] = {"1d": "1mo", "1h": "5d"}
 CACHE_OVERLAP_REL_TOL = 1e-3
 
+# Her zaman dilimi kendi backtest kombinasyonuyla değerlendirilir:
+#   1d: 1d_high52__be_1.5__equal   → iki tarama + 52H >= %90; +1.5R sonrası BE.
+#   1h: scan1__atr_trail_2.5__score_exp_045
+#       → yalnızca Tarama 1 (trend/52H giriş filtresi yok);
+#         +1R sonrası 2.5xATR(14) iz takip; boyut exp(0.45 x skor).
+STRATEGY_BY_TF: dict[str, dict[str, Any]] = {
+    "1d": {
+        "entry_scans": ["tarama1", "tarama2"],
+        "entry_high52_min": 90.0,
+        "entry_trend_long": False,
+        "exit": "be",
+        "breakeven_trigger_r": 1.5,
+        "atr_trail_trigger_r": None,
+        "atr_trail_k": None,
+        "sizing": "equal",
+        "score_exp_coef": None,
+    },
+    "1h": {
+        "entry_scans": ["tarama1"],
+        "entry_high52_min": None,
+        "entry_trend_long": False,
+        "exit": "atr_trail",
+        "breakeven_trigger_r": None,
+        "atr_trail_trigger_r": 1.0,
+        "atr_trail_k": 2.5,
+        "sizing": "score_exp",
+        "score_exp_coef": 0.45,
+    },
+}
+
+
+def tf_strategy(cfg: dict[str, Any], tf: str) -> dict[str, Any]:
+    """Zaman dilimine ait giriş/çıkış/boyutlandırma kuralını döndürür."""
+    strat = cfg.get("STRATEGY")
+    if not isinstance(strat, dict):
+        strat = STRATEGY_BY_TF
+    rules = strat.get(tf)
+    if not isinstance(rules, dict):
+        return {}
+    return rules
+
+
 COMMON_CFG: dict[str, Any] = {
     "MOST_PERIOD": 8,
     "MOST_PERCENT": 1.5,
-    "USE_VOL_FILTER": True,
     "VOL_MA_PERIOD": 20,
+    # 1d kuralının kısa yolları (geriye dönük uyumluluk için korunur; asıl
+    # zaman dilimi kuralları STRATEGY_BY_TF içindedir).
+    "ENTRY_TF": "1d",
+    "ENTRY_HIGH52_MIN": 90.0,
+    "HIGH52_LOOKBACK": 252,
+    "HIGH52_MIN_PERIODS": 60,
+    "BREAKEVEN_TRIGGER_R": 1.5,
+    "STRATEGY": STRATEGY_BY_TF,
     "AUTO_ADJUST": True,
     "CHUNK_SIZE": 80,
     "DOWNLOAD_WORKERS": 4,
@@ -868,6 +925,104 @@ def compute_most(close: np.ndarray, period: int, percent: float) -> tuple[np.nda
     return exmov, most, cross_up
 
 
+def compute_high52_pos(
+    high: np.ndarray,
+    close: np.ndarray,
+    lookback: int = 252,
+    min_periods: int = 60,
+) -> np.ndarray:
+    """Close / son N bar en yüksek High * 100 (52 hafta zirvesine yakınlık, %)."""
+    high = np.asarray(high, dtype=np.float64)
+    close = np.asarray(close, dtype=np.float64)
+    if close.shape[0] == 0:
+        return np.zeros(0, dtype=np.float64)
+    hi = (
+        pd.Series(high, dtype="float64")
+        .rolling(int(lookback), min_periods=int(min_periods))
+        .max()
+        .to_numpy(dtype=np.float64)
+    )
+    with np.errstate(divide="ignore", invalid="ignore"):
+        return close / hi * 100.0
+
+
+def compute_trend_long(
+    close: np.ndarray, fast: int = 50, slow: int = 200
+) -> np.ndarray:
+    """SMA(fast) > SMA(slow) ise 1, değilse 0; yetersiz geçmişte NaN."""
+    cs = pd.Series(np.asarray(close, dtype=np.float64), dtype="float64")
+    sma_fast = cs.rolling(int(fast), min_periods=int(fast)).mean().to_numpy(dtype=np.float64)
+    sma_slow = cs.rolling(int(slow), min_periods=int(slow)).mean().to_numpy(dtype=np.float64)
+    return np.where(
+        np.isfinite(sma_fast) & np.isfinite(sma_slow),
+        (sma_fast > sma_slow).astype(float),
+        np.nan,
+    )
+
+
+def compute_rsi(close: np.ndarray, period: int = 14) -> np.ndarray:
+    """Wilder RSI (ewm alpha=1/period); yetersiz geçmişte NaN."""
+    close = np.asarray(close, dtype=np.float64)
+    n = close.shape[0]
+    if n == 0:
+        return np.zeros(0, dtype=np.float64)
+    delta = pd.Series(close, dtype="float64").diff()
+    gain = delta.clip(lower=0.0)
+    loss = (-delta).clip(lower=0.0)
+    ag = gain.ewm(alpha=1.0 / period, adjust=False, min_periods=period).mean().to_numpy(dtype=np.float64)
+    al = loss.ewm(alpha=1.0 / period, adjust=False, min_periods=period).mean().to_numpy(dtype=np.float64)
+    rsi = np.full(n, np.nan, dtype=np.float64)
+    valid = np.isfinite(ag) & np.isfinite(al)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        rs = ag / al
+        val = 100.0 - 100.0 / (1.0 + rs)
+    rsi[valid] = val[valid]
+    rsi[valid & (al <= 0) & (ag > 0)] = 100.0
+    rsi[valid & (ag <= 0) & (al > 0)] = 0.0
+    rsi[valid & (ag <= 0) & (al <= 0)] = 50.0
+    return rsi
+
+
+def compute_atr(
+    high: np.ndarray, low: np.ndarray, close: np.ndarray, period: int = 14
+) -> np.ndarray:
+    """Wilder ATR (fiyat birimi); yetersiz geçmişte NaN."""
+    high = np.asarray(high, dtype=np.float64)
+    low = np.asarray(low, dtype=np.float64)
+    close = np.asarray(close, dtype=np.float64)
+    n = close.shape[0]
+    if n == 0:
+        return np.zeros(0, dtype=np.float64)
+    hs = pd.Series(high, dtype="float64")
+    ls = pd.Series(low, dtype="float64")
+    prev_c = pd.Series(close, dtype="float64").shift(1)
+    tr = pd.concat([hs - ls, (hs - prev_c).abs(), (ls - prev_c).abs()], axis=1).max(axis=1)
+    return tr.ewm(alpha=1.0 / period, adjust=False, min_periods=period).mean().to_numpy(dtype=np.float64)
+
+
+def compute_score(
+    trend_long: np.ndarray,
+    vol_ratio: np.ndarray,
+    high52_pos: np.ndarray,
+    rsi14: np.ndarray,
+    atr_pct: np.ndarray,
+) -> np.ndarray:
+    """0-5 skor: trend + hacim + 52H + RSI + ATR koşullarının toplamı."""
+    tl = np.asarray(trend_long, dtype=np.float64)
+    vr = np.asarray(vol_ratio, dtype=np.float64)
+    h52 = np.asarray(high52_pos, dtype=np.float64)
+    rsi = np.asarray(rsi14, dtype=np.float64)
+    atr = np.asarray(atr_pct, dtype=np.float64)
+    with np.errstate(invalid="ignore"):
+        return (
+            (tl == 1.0).astype(np.int64)
+            + (vr < 3.0).astype(np.int64)
+            + (h52 >= 90.0).astype(np.int64)
+            + ((rsi >= 60.0) & (rsi < 70.0)).astype(np.int64)
+            + ((atr >= 2.5) & (atr < 6.0)).astype(np.int64)
+        )
+
+
 def compute_zigzag(
     high: np.ndarray, low: np.ndarray, dev_pct: float
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -1035,21 +1190,53 @@ def evaluate_ticker(
         .mean()
         .to_numpy(dtype=np.float64)
     )
-    vol_ok_arr = (volume > vol_sma) if bool(cfg["USE_VOL_FILTER"]) else np.ones(n, dtype=bool)
     cross_down = np.zeros(n, dtype=bool)
     if n > 1:
         cross_down[1:] = (exmov[1:] < most[1:]) & (exmov[:-1] >= most[:-1])
     signal_entry, bos_active, bos_age_arr, pullback_age_arr = compute_signal_state(
         close, last_high, cross_up, cross_down
     )
+    rules = tf_strategy(cfg, tf)
+    scan_id = str(cfg.get("SCAN_ID", "tarama1"))
+    entry_scans = tuple(str(x) for x in (rules.get("entry_scans") or ()))
+    hmin_raw = rules.get("entry_high52_min")
+    high52_min = float(hmin_raw) if hmin_raw is not None else None
+    high52_pos = compute_high52_pos(
+        high, close,
+        int(cfg.get("HIGH52_LOOKBACK", 252)),
+        int(cfg.get("HIGH52_MIN_PERIODS", 60)),
+    )
+    trend_long = compute_trend_long(close)
+    rsi14 = compute_rsi(close)
+    atr14 = compute_atr(high, low, close)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        vol_ratio_arr = volume / vol_sma
+        atr_pct_arr = atr14 / close * 100.0
+    score_arr = compute_score(trend_long, vol_ratio_arr, high52_pos, rsi14, atr_pct_arr)
+
+    def entry_filter_ok(i: int) -> bool:
+        if not rules or scan_id not in entry_scans:
+            return False
+        if high52_min is not None:
+            pos_i = high52_pos[i] if 0 <= i < n else float("nan")
+            if not (np.isfinite(pos_i) and pos_i >= high52_min):
+                return False
+        if bool(rules.get("entry_trend_long")):
+            tl_i = trend_long[i] if 0 <= i < n else float("nan")
+            if not (np.isfinite(tl_i) and tl_i == 1.0):
+                return False
+        return True
 
     def valid_signal_at(i: int) -> tuple[bool, float]:
-        if not bool(signal_entry[i] and vol_ok_arr[i]):
+        if not bool(signal_entry[i]):
             return False, float("nan")
         # Yapısal SL şartı: tepeyi oluşturan yükselişin onaylı dibi mevcut ve
         # girişin (sinyal kapanışı) altında olmalı.
         ll_i = paired_low[i]
         if not (np.isfinite(ll_i) and np.isfinite(close[i]) and close[i] > 0.0 and ll_i < close[i]):
+            return False, float("nan")
+        # Zaman dilimine özel giriş filtresi (tarama + 52H + gerekirse trend).
+        if not entry_filter_ok(i):
             return False, float("nan")
         lh_i = last_high[i]
         rr = (lh_i - close[i]) / (close[i] - ll_i) if (np.isfinite(lh_i) and lh_i > close[i]) else float("nan")
@@ -1089,6 +1276,11 @@ def evaluate_ticker(
                 "pullback_age": int(pullback_age_arr[j]) if int(pullback_age_arr[j]) >= 0 else None,
                 "ext_pct": float((close[j] / last_high[j] - 1.0) * 100.0)
                 if np.isfinite(last_high[j]) and last_high[j] > 0 else None,
+                "high52_pos": float(high52_pos[j]) if np.isfinite(high52_pos[j]) else None,
+                "trend_long": int(trend_long[j]) if np.isfinite(trend_long[j]) else None,
+                "rsi_14": float(rsi14[j]) if np.isfinite(rsi14[j]) else None,
+                "atr_pct": float(atr_pct_arr[j]) if np.isfinite(atr_pct_arr[j]) else None,
+                "score": int(score_arr[j]) if np.isfinite(score_arr[j]) else None,
             })
 
     status = "SIGNAL" if now_valid else ("WATCH" if bool(bos_active[i]) else "NEUTRAL")
@@ -1110,6 +1302,13 @@ def evaluate_ticker(
         "ref_rr": float(now_rr) if np.isfinite(now_rr) else None,
         "risk_pct": risk_pct if np.isfinite(risk_pct) else None,
         "ext_pct": ext_pct if np.isfinite(ext_pct) else None,
+        "high52_pos": float(high52_pos[i]) if np.isfinite(high52_pos[i]) else None,
+        "trend_long": int(trend_long[i]) if np.isfinite(trend_long[i]) else None,
+        "rsi_14": float(rsi14[i]) if np.isfinite(rsi14[i]) else None,
+        "atr_pct": float(atr_pct_arr[i]) if np.isfinite(atr_pct_arr[i]) else None,
+        "score": int(score_arr[i]) if np.isfinite(score_arr[i]) else None,
+        "entry_scan_ok": bool(rules and scan_id in entry_scans),
+        "entry_filter_ok": bool(entry_filter_ok(i)),
         "dist_most_pct": dist_most if np.isfinite(dist_most) else None,
         "bos_active": bool(bos_active[i]),
         "bos_age": int(bos_age),
@@ -1117,7 +1316,6 @@ def evaluate_ticker(
         "cross_up": bool(cross_up[i]),
         "cross_down": bool(cross_down[i]),
         "signal_entry_raw": bool(signal_entry[i]),
-        "vol_ok_now": bool(vol_ok_arr[i]),
         "bars": int(n),
         "data_start": _format_ts(df.index[0], tf),
         "recent": recent,
@@ -1347,6 +1545,52 @@ def _signal_cell(row: dict[str, Any]) -> str:
     return _ticker_link(row["ticker"])
 
 
+def _scan_desc(rules: dict[str, Any]) -> str:
+    scans = [str(x) for x in (rules.get("entry_scans") or ())]
+    if set(scans) >= {"tarama1", "tarama2"}:
+        return "Tarama 1+2"
+    if scans == ["tarama1"]:
+        return "Tarama 1"
+    if scans == ["tarama2"]:
+        return "Tarama 2"
+    return "—"
+
+
+def _entry_desc(rules: dict[str, Any]) -> str:
+    parts = [_scan_desc(rules)]
+    if bool(rules.get("entry_trend_long")):
+        parts.append("SMA50 > SMA200")
+    hmin = rules.get("entry_high52_min")
+    if hmin is not None:
+        parts.append(f"52H ≥ %{float(hmin):g}")
+    return " + ".join(parts)
+
+
+def _exit_desc(rules: dict[str, Any]) -> str:
+    if str(rules.get("exit", "be")) == "atr_trail":
+        return (
+            f"Close < SL · MOST aşağı · +{float(rules.get('atr_trail_trigger_r', 1.0)):g}R sonrası "
+            f"{float(rules.get('atr_trail_k', 2.5)):g}×ATR(14) iz takip"
+        )
+    return f"Close < SL · MOST aşağı · +{float(rules.get('breakeven_trigger_r', 1.5)):g}R sonrası BE"
+
+
+def _sizing_desc(rules: dict[str, Any]) -> str:
+    if str(rules.get("sizing", "equal")) == "score_exp":
+        return f"exp({float(rules.get('score_exp_coef', 0.45)):g} × skor)"
+    return "eşit ağırlık"
+
+
+def _strategy_pills(cfg: dict[str, Any]) -> list[str]:
+    r1 = tf_strategy(cfg, "1d")
+    rh = tf_strategy(cfg, "1h")
+    return [
+        f'<span class="pill ok">Giriş filtresi <b>1d: {_esc(_entry_desc(r1))} · 1h: {_esc(_entry_desc(rh))}</b></span>',
+        f'<span class="pill ok">Çıkış <b>1d: {_esc(_exit_desc(r1))} · 1h: {_esc(_exit_desc(rh))}</b></span>',
+        f'<span class="pill">Boyutlandırma <b>1d: {_esc(_sizing_desc(r1))} · 1h: {_esc(_sizing_desc(rh))}</b></span>',
+    ]
+
+
 def _render_tf_tab(
     scan_id: str,
     tf: str,
@@ -1380,6 +1624,9 @@ def _render_tf_tab(
             _num(r["close"], 2),
             _esc(r["signal_time"]),
             _num(r["vol_ratio"], 2, "x"),
+            _num(r.get("high52_pos"), 1, "%"),
+            _num(r.get("trend_long"), 0),
+            _num(r.get("score"), 0),
             _num(r["most"], 2),
             _num(r["exmov"], 2),
             _num(r["sl"], 2),
@@ -1390,7 +1637,7 @@ def _render_tf_tab(
             _num(r["dist_most_pct"], 2, "%"),
             _num(r["bars"], 0),
         ])
-    sig_headers = ["Hisse", "Kapanış", "Sinyal Barı", "Hacim/SMA", "MOST", "Exmov", f"SL ({dip_label})", "Ref Tepe", "Tepe Aşım %", "Geri Çekilme (bar)", "SL Mesafe %", "MOST Mesafe %", "Bar"]
+    sig_headers = ["Hisse", "Kapanış", "Sinyal Barı", "Hacim/SMA", "52H %", "Trend", "Skor", "MOST", "Exmov", f"SL ({dip_label})", "Ref Tepe", "Tepe Aşım %", "Geri Çekilme (bar)", "SL Mesafe %", "MOST Mesafe %", "Bar"]
 
     recent_rows = []
     for x in recent_all:
@@ -1402,10 +1649,12 @@ def _render_tf_tab(
             _num(x.get("sl"), 2),
             _num(x.get("ref_high"), 2),
             _num(x.get("ext_pct"), 2, "%"),
+            _num(x.get("high52_pos"), 1, "%"),
+            _num(x.get("score"), 0),
             _num(x.get("pullback_age"), 0),
             _num(x.get("vol_ratio"), 2, "x"),
         ])
-    recent_headers = ["Hisse", "Sinyal Zamanı", "Tazelik", "Sinyal Kapanışı", f"SL ({dip_label})", "Ref Tepe", "Tepe Aşım %", "Geri Çekilme (bar)", "Hacim/SMA"]
+    recent_headers = ["Hisse", "Sinyal Zamanı", "Tazelik", "Sinyal Kapanışı", f"SL ({dip_label})", "Ref Tepe", "Tepe Aşım %", "52H %", "Skor", "Geri Çekilme (bar)", "Hacim/SMA"]
 
     watch_rows = []
     for r in watch:
@@ -1419,15 +1668,31 @@ def _render_tf_tab(
             _num(r["exmov"], 2),
             _num(r["dist_most_pct"], 2, "%"),
             _num(r["vol_ratio"], 2, "x"),
+            _num(r.get("high52_pos"), 1, "%"),
             _num(r.get("bos_age"), 0),
             _num(r.get("pullback_age"), 0),
             _esc(last_sig) if last_sig else "—",
             _num(r["bars"], 0),
         ])
-    watch_headers = ["Hisse", "Kapanış", "MOST", "Exmov", "MOST Mesafe %", "Hacim/SMA", "Kırılım Yaşı (bar)", "Geri Çekilme (bar)", "Son Sinyal", "Bar"]
+    watch_headers = ["Hisse", "Kapanış", "MOST", "Exmov", "MOST Mesafe %", "Hacim/SMA", "52H %", "Kırılım Yaşı (bar)", "Geri Çekilme (bar)", "Son Sinyal", "Bar"]
 
     tf_label = "Günlük (1d)" if tf == "1d" else "Saatlik (1h)"
     recent_note = f"son {int(cfg['TIMEFRAMES'][tf].get('recent_bars', 10))} bar"
+    rules = tf_strategy(cfg, tf)
+    scan_key = str(cfg.get("SCAN_ID", scan_id))
+    scan_allowed = bool(rules) and scan_key in tuple(str(x) for x in (rules.get("entry_scans") or ()))
+    if scan_allowed:
+        sig_hint = (
+            f"Sinyal barı = son kapanmış {tf_label.lower()} mumu · Giriş filtresi: {_entry_desc(rules)} · "
+            f"Çıkış: {_exit_desc(rules)} · Boyutlandırma: {_sizing_desc(rules)}. Sıralama hacim/SMA oranına göre."
+        )
+        watch_entry_hint = f"Giriş için ayrıca {_entry_desc(rules)} şartı aranır."
+    else:
+        sig_hint = (
+            f"Sinyal barı = son kapanmış {tf_label.lower()} mumu. Bu dilimin giriş kuralı ({_entry_desc(rules)}) "
+            "bu tarama profilinde geçerli değildir; güncel giriş sinyali üretilmez."
+        )
+        watch_entry_hint = "Bu dilimin giriş kuralı bu tarama profilinde geçerli değildir."
     panel_class = "tf-panel on" if active else "tf-panel"
     return f"""
     <section class="{panel_class}" id="tf-panel-{scan_id}-{tf}">
@@ -1440,7 +1705,7 @@ def _render_tf_tab(
       </div>
 
       <h2>{tf_label} — Güncel Giriş Sinyali Veren Hisseler <span class="badge">{len(signals)}</span></h2>
-      <p class="hint">Sinyal barı = son kapanmış {tf_label.lower()} mumu. Sıralama hacim/SMA oranına göre.</p>
+      <p class="hint">{_esc(sig_hint)}</p>
       {_table(sig_headers, sig_rows, f"signals-{scan_id}-{tf}")}
 
       <h2>{tf_label} — Son Sinyaller ({recent_note}) <span class="badge muted">{len(recent_all)}</span></h2>
@@ -1448,7 +1713,7 @@ def _render_tf_tab(
       {_table(recent_headers, recent_rows, f"recent-{scan_id}-{tf}")}
 
       <h2>{tf_label} — İzleme Listesi (Kırılım Aktif, MOST Aşağı Kesmesi / Yukarı Kesişimi Bekleniyor) <span class="badge muted">{len(watch)}</span></h2>
-      <p class="hint">Close onaylı {engine_label} tepesini yukarı kırdı; MOST aşağı kesmesi (geri çekilme) sonrası MOST yukarı kesişimi giriş sinyalini tetikler (kapanışın tepe üzerinde olması gerekmez). Sinyal barında hacim SMA({int(cfg['VOL_MA_PERIOD'])}) üzerinde olmalı; başka eleme filtresi yoktur.</p>
+      <p class="hint">Close onaylı {engine_label} tepesini yukarı kırdı; MOST aşağı kesmesi (geri çekilme) sonrası MOST yukarı kesişimi giriş sinyalini tetikler (kapanışın tepe üzerinde olması gerekmez). {_esc(watch_entry_hint)}</p>
       {_table(watch_headers, watch_rows, f"watch-{scan_id}-{tf}")}
 
       <details class="fail-box">
@@ -1498,11 +1763,9 @@ def _scan_param_pills(cfg: dict[str, Any]) -> str:
             )
     else:
         pills.append(f'<span class="pill">ZigZag <b>%{float(cfg["ZIGZAG_DEV"]):g}</b></span>')
-    pills.extend([
-        f'<span class="pill">MOST <b>EMA({int(cfg["MOST_PERIOD"])}, %{float(cfg["MOST_PERCENT"]):g})</b></span>',
-        f'<span class="pill">Hacim <b>SMA({int(cfg["VOL_MA_PERIOD"])}) üstü</b></span>',
-        '<span class="pill ok">Giriş: tepe onayı → MOST aşağı kesişimi → MOST yukarı kesişimi (sinyal barı kapanışı)</span>',
-    ])
+    pills.append(f'<span class="pill">MOST <b>EMA({int(cfg["MOST_PERIOD"])}, %{float(cfg["MOST_PERCENT"]):g})</b></span>')
+    pills.append('<span class="pill ok">Giriş: tepe onayı → MOST aşağı kesişimi → MOST yukarı kesişimi (sinyal barı kapanışı)</span>')
+    pills.extend(_strategy_pills(cfg))
     return "\n      ".join(pills)
 
 
@@ -1510,14 +1773,22 @@ def _rule_note(cfg: dict[str, Any]) -> str:
     is_zzbg = str(cfg.get("ENGINE", "classic_pct")).lower() == "zzbg"
     engine_label = "ZZBG" if is_zzbg else "ZigZag"
     dip_label = "ZZBG Dip" if is_zzbg else "ZigZag Dip"
+    r1 = tf_strategy(cfg, "1d")
+    rh = tf_strategy(cfg, "1h")
     return (
         f"<b>Sinyal kuralı:</b> Close, onaylı {engine_label} tepesini (last_high) yukarı kırar → tepe onaylanır. "
         "MOST aşağı kesmesi (exmov &lt; most) beklenir; geri çekilme sonrası MOST yukarı kesişimi (exmov &gt; most) "
-        "giriş sinyalidir; sinyal barı kapanışının onaylı tepenin üzerinde olması gerekmez. Sinyal barında hacim "
-        f"SMA({int(cfg['VOL_MA_PERIOD'])}) üzerinde olmalı. SL, onaylı tepeyi oluşturan yükselişin dibidir "
+        "giriş sinyalidir; sinyal barı kapanışının onaylı tepenin üzerinde olması gerekmez. "
+        "SL, onaylı tepeyi oluşturan yükselişin dibidir "
         f"(tepe onayıyla eşleşen {dip_label}) ve girişin altında olmalıdır; "
-        "ek eleme filtresi (geri çekilme yaşı, tepe aşımı, risk sınırı, min bar) yoktur. "
-        "Giriş sinyal barı kapanışından yapılır."
+        "hacim koşulu ve ek eleme filtresi (geri çekilme yaşı, tepe aşımı, risk sınırı, min bar) yoktur. "
+        "Giriş sinyal barı kapanışından yapılır. "
+        f"<b>1d:</b> giriş {_esc(_entry_desc(r1))}; çıkış {_esc(_exit_desc(r1))}; boyut {_esc(_sizing_desc(r1))}. "
+        f"<b>1h:</b> giriş {_esc(_entry_desc(rh))}; çıkış {_esc(_exit_desc(rh))} "
+        f"(stop = max(SL, giriş, en yüksek − {float(rh.get('atr_trail_k', 2.5)):g}×ATR(14)), iz takip "
+        f"+{float(rh.get('atr_trail_trigger_r', 1.0)):g}R'de devreye girer); boyut {_esc(_sizing_desc(rh))}; "
+        "skor = (SMA50 > SMA200) + (Hacim/SMA20 < 3) + (52H ≥ %90) + (60 ≤ RSI14 < 70) + (2.5 ≤ ATR14% < 6). "
+        "1h girişi yalnızca Tarama 1 kayıtlarında aranır."
     )
 
 
@@ -1541,6 +1812,11 @@ def _signal_details(
             "vol_ratio": r.get("vol_ratio"),
             "risk_pct": r.get("risk_pct"),
             "ext_pct": r.get("ext_pct"),
+            "high52_pos": r.get("high52_pos"),
+            "trend_long": r.get("trend_long"),
+            "rsi_14": r.get("rsi_14"),
+            "atr_pct": r.get("atr_pct"),
+            "score": r.get("score"),
             "pullback_age": r.get("pullback_age"),
             "bos_age": r.get("bos_age"),
             "most": r.get("most"),
@@ -1589,9 +1865,14 @@ def _build_scan_payload(
     payload_params: dict[str, Any] = {
         k: cfg[k]
         for k in (
-            "MOST_PERIOD", "MOST_PERCENT", "USE_VOL_FILTER", "VOL_MA_PERIOD",
+            "MOST_PERIOD", "MOST_PERCENT", "VOL_MA_PERIOD",
+            "ENTRY_TF", "ENTRY_HIGH52_MIN", "HIGH52_LOOKBACK",
+            "HIGH52_MIN_PERIODS", "BREAKEVEN_TRIGGER_R",
         )
         if k in cfg
+    }
+    payload_params["STRATEGY"] = {
+        tf: dict(tf_strategy(cfg, tf)) for tf in ("1d", "1h")
     }
     if is_zzbg:
         payload_params["ENGINE"] = "zzbg"
@@ -1949,11 +2230,9 @@ def build_html_report(
                 f'<span class="pill">{_esc(label)} · ZigZag <b>%{float(cfg["ZIGZAG_DEV"]):g}</b></span>'
             )
     c0 = SCANS[SCAN_IDS[0]]
-    param_pills_list.extend([
-        f'<span class="pill">MOST <b>EMA({int(c0["MOST_PERIOD"])}, %{float(c0["MOST_PERCENT"]):g})</b></span>',
-        f'<span class="pill">Hacim <b>SMA({int(c0["VOL_MA_PERIOD"])}) üstü</b></span>',
-        '<span class="pill ok">Giriş: tepe onayı → MOST aşağı kesişimi → MOST yukarı kesişimi (sinyal barı kapanışı)</span>',
-    ])
+    param_pills_list.append(f'<span class="pill">MOST <b>EMA({int(c0["MOST_PERIOD"])}, %{float(c0["MOST_PERCENT"]):g})</b></span>')
+    param_pills_list.append('<span class="pill ok">Giriş: tepe onayı → MOST aşağı kesişimi → MOST yukarı kesişimi (sinyal barı kapanışı)</span>')
+    param_pills_list.extend(_strategy_pills(c0))
     param_pills = "\n    ".join(param_pills_list)
 
     # Üst KPI kartları
@@ -2307,8 +2586,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         label = str(scfg.get("SCAN_LABEL", sid))
         print(
             f"\n[{label}] {_engine_desc(scfg, '1d')} | 1h {_engine_desc(scfg, '1h')} | "
-            f"MOST EMA({int(scfg['MOST_PERIOD'])}, %{float(scfg['MOST_PERCENT']):g}) | "
-            f"Hacim SMA({int(scfg['VOL_MA_PERIOD'])})"
+            f"MOST EMA({int(scfg['MOST_PERIOD'])}, %{float(scfg['MOST_PERCENT']):g})"
         )
         for tf in ("1d", "1h"):
             if tf == "1h" and not run_1h:
